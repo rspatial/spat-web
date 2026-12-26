@@ -108,11 +108,7 @@ pols = spat.vect(DATA + "rosu/auctb.gpkg")
 The tuberculosis data used here were estimated from figure 7.7. Compare:
 
 ```{code-cell} python
-cuts = pd.Series(pd.cut(pols["TB"], range(0, 451, 50)))
-x = pols.subset(cols="TB")
-x["class"] = cuts.astype(str).to_numpy()
-x = x[np.argsort(pols["TB"])]
-x.plot("class", col="Greys", figsize=(8, 6));
+pols.plot("TB", breaks=range(0, 451, 50), col="Greys", figsize=(8, 6));
 ```
 
 Find "rook" connected areas.

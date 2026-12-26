@@ -136,12 +136,8 @@ cn["COUNTRY"] = pd.Series(cn["COUNTRY"]).replace(fix).to_numpy()
 
 cns = cn.merge(spc, on="COUNTRY", how="inner")
 
-# group the number of species into classes, and sort by number of species
-cns["species"] = pd.cut(cns["nspp"], [0, 5, 10, 20, 30, 40, 90]).astype(str)
-cns = cns[np.argsort(cns["nspp"])]
-
 ax = cn.plot(col="none", figsize=(7, 7))
-cns.plot("species", col="YlGn", ax=ax);
+cns.plot("nspp", breaks=[0, 5, 10, 20, 30, 40, 90], main="species", col="YlGn", ax=ax);
 ```
 
 The map shows that Peru is the country with most potato species, followed by Bolivia and Mexico. We can also tabulate the number of occurrences of each species in each country.
