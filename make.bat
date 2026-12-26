@@ -1,7 +1,7 @@
 @ECHO OFF
 pushd %~dp0
 
-REM Command file for the tappa Sphinx site.
+REM Command file for the spat Sphinx site.
 
 if "%SPHINXBUILD%" == "" (
 	set SPHINXBUILD=sphinx-build

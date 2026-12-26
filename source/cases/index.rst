@@ -3,8 +3,7 @@ Case studies
 
 Robert J. Hijmans
 
-This is the *Python* / *tappa* port of the
-`Case studies <https://rspatial.org/cases/>`__ section of *rspatial.org*.
+The *R* version of these pages is `here <https://rspatial.org/cases/index.html>`__.
 
 .. toctree::
    :maxdepth: 3

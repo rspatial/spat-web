@@ -1,5 +1,7 @@
-The tappa package
-=================
+The spat package
+================
+
+The *R* version of these pages is `here <https://rspatial.org/pkg/index.html>`__.
 
 .. toctree::
    :maxdepth: 3

@@ -11,210 +11,161 @@ kernelspec:
 
 # Local regression
 
-Regression models are typically *global*: all data are used
-simultaneously to fit a single model. In some cases it can make
-sense to fit more flexible *local* models. Such models exist in a
-general regression framework (e.g. generalized additive models),
-where "local" refers to the values of the predictor variables. In a
-spatial context "local" refers to *location*. Rather than fitting a
-single regression model, it is possible to fit several models, one
-for each location (out of possibly very many) locations. This
-technique is sometimes called *geographically weighted regression*
-(GWR). GWR is a data-exploration technique that allows us to
-understand changes in the importance of variables over space.
+Regression models are typically "global". That is, all data are used simultaneously to fit a single model. In some cases it can make sense to fit more flexible "local" models. Such models exist in a general regression framework (e.g. generalized additive models), where "local" refers to the values of the predictor variables. In a spatial context "local" refers to location. Rather than fitting a single regression model, it is possible to fit several models, one for each location (out of possibly very many locations). This technique is sometimes called "geographically weighted regression" (GWR). GWR is a data exploration technique that allows you to understand changes in importance of different variables over space (which may indicate that the model used is mis-specified and can be improved).
 
-There are two examples here. A short one with California precipitation
-data, and a more elaborate one with house-price data.
+There are two examples here. One short example with California precipitation data, and then a more elaborate example with house price data.
 
 ## California precipitation
 
 ```{code-cell} python
-from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-counties = pt.vect(str(DATA / "counties.gpkg"))
-p = pd.read_csv(DATA / "precipitation.csv")
+DATA = "../../data/"
+counties = spat.vect(DATA + "counties.gpkg")
+p = pd.read_csv(DATA + "precipitation.csv")
 p.head()
 ```
 
 ```{code-cell} python
-ax = pt.plot(counties, col="lightgray", legend=False, figsize=(5, 6))
-ax.scatter(p["LONG"], p["LAT"], color="red", s=8);
+ax = counties.plot()
+ax.plot(p["LONG"], p["LAT"], ".", color="red");
 ```
 
-Compute annual precipitation.
-
+Compute average annual precipitation.
 ```{code-cell} python
-mnts = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
-p["pan"] = p[mnts].sum(axis=1)
+p["pan"] = p.iloc[:, 5:17].sum(axis=1)
 ```
 
-A simple global regression of annual precipitation on altitude.
-
+Global regression model.
 ```{code-cell} python
-from sklearn.linear_model import LinearRegression
+import statsmodels.formula.api as smf
 
-X = p[["ALT"]].to_numpy()
-y = p["pan"].to_numpy()
-m = LinearRegression().fit(X, y)
-print("intercept:", round(float(m.intercept_), 2),
-      " ALT slope:", round(float(m.coef_[0]), 4))
+m = smf.ols("pan ~ ALT", data=p).fit()
+m.params
 ```
 
-Project to Teale Albers.
+Create `SpatVector` objects with a planar CRS.
 
 ```{code-cell} python
-alb = ("+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 "
-       "+x_0=0 +y_0=-4000000 +datum=WGS84 +units=m")
-sp   = pt.vect(p, geom=("LONG", "LAT"),
-               crs="+proj=longlat +datum=WGS84")
-spt  = sp.project(alb)
+alb = "+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +x_0=0 +y_0=-4000000 +datum=WGS84 +units=m"
+sp = spat.vect(p, geom=["LONG", "LAT"], crs="+proj=longlat +datum=WGS84")
+spt = sp.project(alb)
 ctst = counties.project(alb)
 ```
 
-### Home-brew GWR with a Gaussian kernel
-
-For each fit-point we compute Gaussian-kernel-weighted least squares
-of `pan ~ ALT`. Bandwidth selection is done by leave-one-out
-cross-validation (golden-section search).
-
+Get the optimal bandwidth, with the [mgwr](https://mgwr.readthedocs.io/) package. We use the default kernel ("bisquare") with an adaptive bandwidth. That is, the bandwidth is expressed as a number of nearest neighbors. The coordinates are in km, to avoid very large numbers.
 ```{code-cell} python
-xy_pts = pt.crds(spt)
+from mgwr.sel_bw import Sel_BW
 
+xy = spt.crds() / 1000
+y = p[["pan"]].to_numpy()
+x = p[["ALT"]].to_numpy()
 
-def gwr_fit_one(target, src_xy, X, y, bw):
-    d2 = ((src_xy - target) ** 2).sum(axis=1)
-    w  = np.exp(-0.5 * d2 / bw ** 2)
-    Xw = np.column_stack([np.ones_like(y), X])
-    WX = Xw * w[:, None]
-    XtWX = Xw.T @ WX
-    XtWy = WX.T @ y
-    try:
-        beta = np.linalg.solve(XtWX, XtWy)
-    except np.linalg.LinAlgError:
-        return np.full(Xw.shape[1], np.nan)
-    return beta
-
-
-def gwr_loocv(bw, src_xy, X, y):
-    err = 0.0
-    n = len(y)
-    Xw = np.column_stack([np.ones_like(y), X])
-    for i in range(n):
-        m = np.ones(n, dtype=bool); m[i] = False
-        beta = gwr_fit_one(src_xy[i], src_xy[m], X[m], y[m], bw)
-        if np.isnan(beta).any():
-            err += (y[i] - y.mean()) ** 2
-        else:
-            yhat = Xw[i] @ beta
-            err += (y[i] - yhat) ** 2
-    return err
-
-
-from scipy.optimize import minimize_scalar
-opt = minimize_scalar(gwr_loocv, bounds=(10_000, 800_000),
-                      method="bounded",
-                      args=(xy_pts, p["ALT"].to_numpy(), y),
-                      options={"xatol": 1000})
-bw = opt.x
-print(f"optimal bandwidth: {bw / 1000:.1f} km, CV score: {opt.fun:.0f}")
+bw = Sel_BW(xy, y, x).search()
+bw
 ```
 
-Build a regular grid of fit-points covering the counties.
-
+Create a regular set of points to estimate parameters for.
 ```{code-cell} python
-r  = pt.rast(ctst, resolution=10000)
-ca = pt.rasterize(ctst, r)
-fit_xy = pt.crds(pt.as_points(ca))
-print("fit points:", fit_xy.shape)
+r = spat.rast(ctst, resolution=10000)
+r = ctst.rasterize(r, 1)
+newpts = r.as_points()
 ```
 
-Run the GWR.
-
+Now we can estimate the parameters for the new points. For each point we use weighted least squares regression, with the nearest `bw` observations. The weights decrease with distance, following the bisquare function.
 ```{code-cell} python
-betas = np.array([
-    gwr_fit_one(xy0, xy_pts, p["ALT"].to_numpy(), y, bw)
-    for xy0 in fit_xy
+def gwr(points, xy, x, y, bw):
+    # add the intercept
+    X = np.column_stack([np.ones(len(x)), x])
+    params = np.full((len(points), X.shape[1]), np.nan)
+    for i, point in enumerate(points):
+        d = np.sqrt(((xy - point)**2).sum(axis=1))
+        # the distance to the last of the bw nearest neighbors
+        h = np.partition(d, bw - 1)[bw - 1] * 1.0000001
+        w = np.where(d < h, (1 - (d / h)**2)**2, 0)
+        Xw = X * w[:, None]
+        params[i] = np.linalg.lstsq(Xw.T @ X, Xw.T @ y, rcond=None)[0].ravel()
+    return params
+
+newxy = newpts.crds()
+params = gwr(newxy / 1000, xy, x, y, int(bw))
+params.shape
+```
+
+Link the results back to the raster.
+```{code-cell} python
+cells = r.cell_from_xy(newxy).astype(int)
+empty = spat.rast(r, vals=np.nan)
+s = spat.rast([
+    empty.set_values(params[:, 0], cells=cells),
+    empty.set_values(params[:, 1], cells=cells)
 ])
-intercept_v = betas[:, 0]
-slope_v     = betas[:, 1]
+s.names = ["intercept", "slope"]
+s.plot(figsize=(10, 4.5));
 ```
 
-Reconnect the results to the raster.
+## California House Price Data
+
+We will use house price data from the 1990 census, taken from "Pace, R.K. and R. Barry, 1997. Sparse Spatial Autoregressions. Statistics and Probability Letters 33: 291-297."
 
 ```{code-cell} python
-intercept_r = pt.deepcopy(ca)
-slope_r     = pt.deepcopy(ca)
-mask = ~np.isnan(pt.values(ca, mat=False))
-icp = np.full(int(pt.ncell(ca)), np.nan, dtype=np.float32)
-slp = np.full(int(pt.ncell(ca)), np.nan, dtype=np.float32)
-icp[mask] = intercept_v.astype(np.float32)
-slp[mask] = slope_v.astype(np.float32)
-
-intercept_r = pt.set_values(intercept_r, icp)
-slope_r     = pt.set_values(slope_r, slp)
-s = pt.rast([intercept_r, slope_r])
-s = pt.set_names(s, ["intercept", "slope"])
-pt.plot(s, figsize=(8, 4));
+houses = pd.read_csv(DATA + "houses1990.csv")
+houses.shape
 ```
 
-## California house-price data
-
-We use 1990 census house-price data
-([Pace & Barry 1997](https://doi.org/10.1016/S0167-7152(96)00140-X)).
-
 ```{code-cell} python
-houses = pd.read_csv(DATA / "houses1990.csv")
-print(houses.shape)
 houses.head()
 ```
 
-Each record represents a census *block group*. Make a SpatVector of
-the centroids and assign the same CRS as the counties.
+Each record represents a census "block group". The longitude and latitude of the centroids of each block group are available. We can use that to make a map and we can also use these to link the data to other spatial data. For example, to find out to which county each block group belongs. To do that, let's first turn this into a `SpatVector`.
 
 ```{code-cell} python
-hvect = pt.vect(houses, geom=("longitude", "latitude"))
-hvect.set_crs(counties.get_crs("wkt"))
+hvect = spat.vect(houses, geom=["longitude", "latitude"], crs="+proj=longlat")
 ```
 
-Spatial query — point-in-polygon.
+```{code-cell} python
+hvect.plot(cex=0.25, figsize=(6, 6));
+```
+
+Assign the CRS of the counties to the houses data, such that they match. We can do that because they are both in longitude/latitude.
 
 ```{code-cell} python
-cnty = pt.extract(counties, hvect)
+hvect.crs = counties.crs
+```
+
+Do a spatial query (points in polygon)
+```{code-cell} python
+cnty = counties.extract(hvect)
 cnty.head()
 ```
 
-Combine the extracted county data with the original house data.
+## Summarize
+
+We can summarize the data by county. First combine the extracted county data with the original data.
 
 ```{code-cell} python
-hd = pd.concat([houses.reset_index(drop=True),
-                cnty.reset_index(drop=True)], axis=1)
-hd = hd.loc[:, ~hd.columns.duplicated()]
-hd.head(2)
+hd = pd.concat([houses, cnty], axis=1)
 ```
 
-### Summarise
-
-Population by county.
-
+Compute the population by county
 ```{code-cell} python
 totpop = hd.groupby("NAME")["population"].sum()
-totpop.head()
+totpop
 ```
 
-Approximate median household income by county.
+Income is harder because we have the median household income by block group. But it can be approximated by first computing total income by block group, summing that, and dividing that by the total number of households.
 
 ```{code-cell} python
+# total income
 hd["suminc"] = hd["income"] * hd["households"]
-csum = hd.groupby("NAME").agg({"suminc": "sum",
-                                "households": "sum"}).reset_index()
-csum["income"] = 10_000 * csum["suminc"] / csum["households"]
-csum = csum.sort_values("income").reset_index(drop=True)
+csum = hd.groupby("NAME")[["suminc", "households"]].sum()
+# divide total income by number of households
+csum["income"] = 10000 * csum["suminc"] / csum["households"]
+# sort
+csum = csum.sort_values("income")
 csum.head()
 ```
 
@@ -222,164 +173,227 @@ csum.head()
 csum.tail()
 ```
 
-### Regression
+## Regression
 
-Add some new variables.
+Before we make a regression model, let's first add some new variables that we might use, and then see if we can build a regression model with house price as dependent variable. The authors of the paper used a lot of log transforms, so you can also try that.
 
 ```{code-cell} python
-hd["roomhead"]    = hd["rooms"]    / hd["population"]
+hd["roomhead"] = hd["rooms"] / hd["population"]
 hd["bedroomhead"] = hd["bedrooms"] / hd["population"]
-hd["hhsize"]      = hd["population"] / hd["households"]
+hd["hhsize"] = hd["population"] / hd["households"]
 ```
 
-Ordinary least-squares regression with `statsmodels`.
+Ordinary least squares regression:
 
 ```{code-cell} python
-import statsmodels.formula.api as smf
-
-m = smf.ols(
-    "houseValue ~ income + houseAge + roomhead + bedroomhead + population",
-    data=hd,
-).fit()
-print(m.summary().tables[1])
+# OLS
+f = "houseValue ~ income + houseAge + roomhead + bedroomhead + population"
+m = smf.ols(f, data=hd).fit()
+m.summary()
 ```
 
-## Geographically weighted regression
+```{code-cell} python
+m.params
+```
+
+## Geographically Weighted Regression
 
 ### By county
 
-We fit one OLS model per county.
+Of course we could make the model more complex, with e.g. squared income, and interactions.
+But let's see if we can do Geographically Weighted Regression. One approach could be to use counties.
+
+First I remove records that were outside the county boundaries.
+```{code-cell} python
+hd2 = hd[hd["NAME"].notna()]
+```
+
+Then I write a function to get what I want from the regression (the coefficients in this case).
 
 ```{code-cell} python
-hd2 = hd.dropna(subset=["NAME"]).copy()
+def regfun(d):
+    return smf.ols(f, data=d).fit().params
+```
 
-
-def regfun(df):
-    if len(df) < 8:
-        return None
-    return smf.ols(
-        "houseValue ~ income + houseAge + roomhead + bedroomhead + population",
-        data=df,
-    ).fit().params
-
-
-res = {n: regfun(g) for n, g in hd2.groupby("NAME")}
-res = {k: v for k, v in res.items() if v is not None}
+And now run this for all counties. Counties with fewer observations than parameters are skipped:
+```{code-cell} python
+res = {name: regfun(d) for name, d in hd2.groupby("NAME") if len(d) > 5}
 resdf = pd.DataFrame(res).T
+```
+
+Plot of a single coefficient
+```{code-cell} python
+x = resdf["income"].sort_values()
+fig, ax = plt.subplots(figsize=(6, 9))
+ax.plot(x, x.index, "o", mfc="none", color="black", ms=4)
+ax.tick_params(axis="y", labelsize=7)
+ax.margins(y=0.01)
+ax.grid(axis="y", ls=":");
+```
+
+There clearly is variation in the coefficient ($\beta$) for income. How does this look on a map?
+
+Here are the results.
+```{code-cell} python
+resdf = resdf.rename_axis("NAME").reset_index()
 resdf.head()
 ```
 
-A dot-chart of the *income* coefficient.
+Fix the counties object. There are too many counties because of the presence of islands. I first aggregate ('dissolve' in GIS-speak) the counties such that a single county becomes a single (multi-)polygon.
 
 ```{code-cell} python
-inc = resdf["income"].sort_values()
-fig, ax = plt.subplots(figsize=(5, 10))
-ax.scatter(inc.values, range(len(inc)), s=10)
-ax.set_yticks(range(len(inc)))
-ax.set_yticklabels(inc.index, fontsize=7);
+len(counties)
 ```
 
-There is clearly variation in the coefficient β for income. Map the
-results.
-
 ```{code-cell} python
-dcounties = pt.aggregate(counties, by="NAME")
-print("counties:", counties.nrow(), " dissolved:", dcounties.nrow())
+dcounties = counties.subset(cols="NAME").aggregate("NAME")
+# only keep the county name
+dcounties = dcounties.subset(cols="NAME")
+len(dcounties)
 ```
 
-Merge the county geometry with the regression-coefficient data
-frame.
+Now we can merge this SpatVector with the `DataFrame` with the regression results.
 
 ```{code-cell} python
-cnty_df = pt.vect_as_df(dcounties).reset_index().rename(
-    columns={"index": "_row"})
-joined = cnty_df.merge(resdf.reset_index().rename(
-    columns={"index": "NAME"}), on="NAME", how="left")
-joined = joined.sort_values("_row").reset_index(drop=True)
-
-cnres = pt.deepcopy(dcounties)
-new_attrs = joined.drop(columns=["_row"])
-from tappa._helpers import _makeSpatDF
-cnres.set_df(_makeSpatDF(new_attrs))
-
-pt.plot(cnres, "income", figsize=(5, 6));
+cnres = dcounties.merge(resdf, on="NAME", how="left")
+cnres.plot("income");
 ```
 
-Is there spatial autocorrelation in the coefficients?
+To show all parameters in a 'conditioning plot', we need to first scale the values to get similar ranges.
 
 ```{code-cell} python
-lw = pt.adjacent(cnres, type="rook", pairs=False).astype(int)
-inc_vals = pt.vect_as_df(cnres)["income"].to_numpy()
-mask = ~np.isnan(inc_vals)
-print("Moran's I (income):",
-      round(float(pt.autocor(inc_vals[mask], lw[mask][:, mask],
-                             method="moran")), 4))
+# scale all variables, except the first one (county name)
+z = cnres.values().iloc[:, 1:]
+cnres2 = cnres.set_values((z - z.mean()) / z.std())
 
-age_vals = pt.vect_as_df(cnres)["houseAge"].to_numpy()
-mask = ~np.isnan(age_vals)
-print("Moran's I (houseAge):",
-      round(float(pt.autocor(age_vals[mask], lw[mask][:, mask],
-                             method="moran")), 4))
+fig, axes = plt.subplots(2, 3, figsize=(11, 8), layout="constrained")
+for name, ax in zip(cnres2.names, axes.flat):
+    cnres2[cnres2[name] > -99].plot(name, ax=ax, axes=False, legend=False)
+    ax.set_title(name)
+```
+
+Is this just random noise, or is there spatial autocorrelation?
+
+```{code-cell} python
+from esda.moran import Moran
+from libpysal.weights import W
+
+# remove the county for which there is no result
+cnr = cnres[~np.isnan(cnres["income"])]
+nb = cnr.adjacent("queen")
+neighbors = {i: nb[nb[:, 0] == i, 1].tolist() for i in range(len(cnr))}
+lw = W(neighbors, silence_warnings=True)
+
+Moran(cnr["income"], lw, transformation="B").I
+```
+
+```{code-cell} python
+Moran(cnr["houseAge"], lw, transformation="B").I
 ```
 
 ### By grid cell
 
-An alternative is to fit a separate regression for each grid cell,
-using all observations within a fixed radius. Let us use Teale-Albers
-and 50 km cells.
+An alternative approach would be to compute a model for grid cells.
+Let's use the 'Teale Albers' projection (often used when mapping the entire state of California).
 
 ```{code-cell} python
-TA = ("+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 "
-      "+x_0=0 +y_0=-4000000 +datum=WGS84 +units=m")
+TA = "+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +x_0=0 +y_0=-4000000 +datum=WGS84 +units=m"
 countiesTA = counties.project(TA)
-r = pt.rast(countiesTA, resolution=50000)
-xy = pt.xy_from_cell(r, np.arange(pt.ncell(r)))
 ```
 
+Create a SpatRaster using the extent of the counties, and setting an arbitrary resolution of 50 by 50 km cells.
+```{code-cell} python
+r = spat.rast(countiesTA, resolution=50000)
+```
+
+Get the xy coordinates for each raster cell:
+```{code-cell} python
+xy = r.xy_from_cell(np.arange(r.ncell))
+```
+
+For each cell, we need to select a number of observations, let's say within 50 km of the center of each cell (thus the data that are used in different cells overlap). And let's require at least 50 observations to do a regression.
+
+First transform the houses data to Teale Albers.
 ```{code-cell} python
 housesTA = hvect.project(TA)
-crds = pt.crds(housesTA)
+crds = housesTA.crds()
 ```
 
-Run a regression in a 50 km neighbourhood of each cell that has at
-least 50 observations.
+Set up a new regression function.
+```{code-cell} python
+def regfun2(d):
+    return smf.ols(f, data=d).fit().params
+```
+
+Run the model for all cells if there are at least 50 observations within a radius of 50 km.
+```{code-cell} python
+res = []
+for i in range(len(xy)):
+    d = np.sqrt((xy[i, 0] - crds[:, 0])**2 + (xy[i, 1] - crds[:, 1])**2)
+    j = d < 50000
+    if j.sum() > 49:
+        res.append(regfun2(hd[j]))
+    else:
+        res.append(None)
+```
+
+For each cell get the income coefficient:
+```{code-cell} python
+inc = [np.nan if x is None else x["income"] for x in res]
+```
+
+Use these values in a SpatRaster
+```{code-cell} python
+rinc = r.set_values(inc)
+rinc.names = ["income"]
+ax = rinc.plot()
+countiesTA.lines(ax=ax, col="black", lwd=0.5);
+```
 
 ```{code-cell} python
-from scipy.spatial import cKDTree
-
-tree = cKDTree(crds)
-income_grid = np.full(int(pt.ncell(r)), np.nan, dtype=float)
-
-for i, target in enumerate(xy):
-    idx = tree.query_ball_point(target, r=50_000)
-    if len(idx) < 50:
-        continue
-    sub = hd.iloc[idx]
-    try:
-        beta = smf.ols(
-            "houseValue ~ income + houseAge + roomhead + bedroomhead + "
-            "population",
-            data=sub,
-        ).fit().params
-        income_grid[i] = float(beta["income"])
-    except Exception:                                      # noqa: BLE001
-        pass
+rinc.autocor()
 ```
+
+So that was a lot of 'home-brew-GWR'.
+
+__Question 1__: *Can you comment on weaknesses (and perhaps strengths) of the approaches I have shown?*
+
+## mgwr package
+
+Now use the `mgwr` package, and the `gwr` function that we defined above, as we did with the precipitation data. Finding the optimal bandwidth takes a very long time with all the data. You can use a sample of the data (say 2000 records) to do that. After that, estimate the parameters for a set of points. You can use a raster similar to the one I used above (perhaps with a higher resolution).
+
+This is how you can get the points to use:
+
+Create a SpatRaster with the correct extent, and a desired resolution. I choose 25 km.
+```{code-cell} python
+r = spat.rast(countiesTA, resolution=25000)
+```
+
+I only want cells inside of CA, so I add some more steps.
+```{code-cell} python
+ca = countiesTA.rasterize(r, 1)
+```
+
+Extract the coordinates that are not `nan`.
 
 ```{code-cell} python
-rinc = pt.set_values(pt.deepcopy(r), income_grid.astype(np.float32))
-ax = pt.plot(rinc, figsize=(6, 6))
-pt.lines(countiesTA, ax=ax);
+fitpoints = ca.as_points().crds()
 ```
 
-Spatial autocorrelation of the income coefficient.
+Now specify the model.
 
-```{code-cell} python
-print("Moran's I (income coefficient):",
-      round(float(pt.autocor(rinc, method="moran")), 4))
+```python
+bw = Sel_BW(______).search()
+params = gwr(______)
 ```
 
-So that was a lot of "home-brew GWR".
+`params` has the model coefficients, with a column for each variable. To connect these values to the raster structure you can do
 
-**Question 1**: *Comment on the strengths and weaknesses of the
-approaches above.*
+```python
+cells = r.cell_from_xy(fitpoints).astype(int)
+b = spat.rast([spat.rast(r, vals=np.nan).set_values(x, cells=cells) for x in params.T])
+b.names = ["intercept"] + ______
+b.plot()
+```
+
+__Question 2__: *Briefly comment on the results and the differences (if any) with the two home-brew examples.*

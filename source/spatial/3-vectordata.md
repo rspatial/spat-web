@@ -13,16 +13,16 @@ kernelspec:
 
 ## Introduction
 
-The *tappa* package defines a set of *classes* to represent spatial data. A
+The *spat* package defines a set of *classes* to represent spatial data. A
 class defines a particular data type. The `pandas.DataFrame` is an example of
 a class. Any particular `DataFrame` you create is an *object* (instantiation)
 of that class.
 
 The main reason for defining classes is to create a standard representation of
 a particular data type to make it easier to write functions (known as
-"methods") for them. *tappa* introduces a number of classes with names that
-start with `Spat`, mirroring the *terra* R package. For vector data, the
-relevant class is `SpatVector`. These classes represent geometries as well as
+"methods") for them. *spat* introduces a number of classes with names that
+start with `Spat`. For vector data, the
+relevant class is `SpatVector`. This class represents geometries as well as
 attributes (variables) describing the geometries.
 
 It is possible to create `SpatVector` objects from scratch with *Python* code.
@@ -41,7 +41,7 @@ using the same data as were used in the previous chapter.
 
 ```{code-cell} python
 import numpy as np
-import tappa as pt
+import spat
 
 longitude = np.array([-116.7, -120.4, -116.7, -113.5, -115.5,
                       -120.8, -119.5, -113.7, -113.7, -110.7])
@@ -50,12 +50,12 @@ latitude = np.array([45.3, 42.6, 38.9, 42.1, 35.7, 38.9,
 lonlat = np.column_stack([longitude, latitude])
 ```
 
-Now create a `SpatVector` object. First make sure that *tappa* is installed
-(`pip install tappa` or use a *conda* environment, see the
-[tappa README](https://github.com/rspatial/tappa#readme)).
+Now create a `SpatVector` object. If `import spat` fails with
+`ModuleNotFoundError: No module named 'spat'`, then you need to install the
+package first, with `pip install spat`.
 
 ```{code-cell} python
-pts = pt.vect(lonlat)
+pts = spat.vect(lonlat)
 ```
 
 Let's check what kind of object `pts` is.
@@ -64,15 +64,19 @@ Let's check what kind of object `pts` is.
 type(pts)
 ```
 
-And what is inside it.
+And what is inside of it.
 
 ```{code-cell} python
 pts
 ```
 
 ```{code-cell} python
-pt.geom(pts)[:5]
+pts.geom()
 ```
+
+The matrix has the ID of the geometry, and of its part, the x and y
+coordinates, and whether the coordinates are for a hole in a polygon. Note that
+in *Python* we start counting at zero. Thus the ID of the first geometry is 0.
 
 So we see that the object has the coordinates we supplied, but also an
 `extent`. This spatial extent was computed from the coordinates. There is also
@@ -82,12 +86,12 @@ recreate the object, this time providing a CRS.
 
 ```{code-cell} python
 crdref = "+proj=longlat +datum=WGS84"
-pts = pt.vect(lonlat, crs=crdref)
+pts = spat.vect(lonlat, crs=crdref)
 pts
 ```
 
 ```{code-cell} python
-pt.crs(pts)
+print(pts.crs)
 ```
 
 We can add attributes (variables) to the `SpatVector` object. First we need a
@@ -96,67 +100,66 @@ We can add attributes (variables) to the `SpatVector` object. First we need a
 ```{code-cell} python
 import pandas as pd
 
+# random precipitation values, one for each point
 rng = np.random.default_rng(0)
-precipvalue = rng.uniform(0, 100, lonlat.shape[0])
-df = pd.DataFrame({"ID": np.arange(1, lonlat.shape[0] + 1),
+precipvalue = rng.uniform(0, 100, len(lonlat))
+df = pd.DataFrame({"ID": np.arange(len(lonlat)),
                    "precip": precipvalue})
 df
 ```
 
-Combine the `SpatVector` with the `DataFrame` (in *tappa* this is done with
-the `atts` argument of `vect`, just like in *terra*).
+Combine the `SpatVector` with the `DataFrame`.
 
 ```{code-cell} python
-ptv = pt.vect(lonlat, atts=df, crs=crdref)
+ptv = spat.vect(lonlat, atts=df, crs=crdref)
+```
+
+To see what is inside:
+
+```{code-cell} python
 ptv
 ```
 
 ## Lines and polygons
 
 Making a `SpatVector` of points was easy. Making a `SpatVector` of lines or
-polygons is a bit more complex but still relatively straightforward. *tappa*
-expects four columns: `id`, `part`, `x`, `y` (just like *terra*).
+polygons is a bit more complex but still relatively straightforward. *spat*
+expects a matrix with four columns: the ID of the geometry, the ID of the part
+of the geometry, and the x and y coordinates.
 
 ```{code-cell} python
 lon = np.array([-116.8, -114.2, -112.9, -111.9, -114.2, -115.4, -117.7])
 lat = np.array([41.3, 42.9, 42.4, 39.8, 37.6, 38.3, 37.6])
 n = lon.size
-lonlat_lines = np.column_stack([
-    np.ones(n, dtype=int),  # id
-    np.ones(n, dtype=int),  # part
-    lon, lat,
-])
-lonlat_lines
+idpart = np.zeros(n)
+lonlat = np.column_stack([idpart, idpart, lon, lat])
+lonlat
 ```
 
 ```{code-cell} python
-lns = pt.vect(lonlat_lines, type="lines", crs=crdref)
+lns = spat.vect(lonlat, type="lines", crs=crdref)
 lns
 ```
 
 ```{code-cell} python
-pols = pt.vect(lonlat_lines, type="polygons", crs=crdref)
+pols = spat.vect(lonlat, type="polygons", crs=crdref)
 pols
 ```
 
 Behind the scenes the class deals with the complexity of accommodating for the
 possibility of multiple polygons, each consisting of multiple sub-polygons,
 some of which may be "holes". You do not need to understand how these
-structures are organised. The main take-home message is that a `SpatVector`
-stores geometries (coordinates), the name of the coordinate reference system,
+structures are organized. The main take-home message is that a `SpatVector`
+stores geometries (coordinates), the coordinate reference system,
 and attributes.
 
-We can use *Matplotlib* to make a map. *tappa*'s `plot()` is raster-only,
-so for vector layers we use `pt.points()`, `pt.lines()`, and `pt.polys()`
-to draw onto a *Matplotlib* `Axes` (the same idiom as in *R*'s `terra`).
+We can use `plot` to make a map. It returns a *Matplotlib* `Axes`, that we can
+use to add other data to the map.
 
 ```{code-cell} python
 :tags: [vectordata-1]
-import matplotlib.pyplot as plt
-
-fig, ax = plt.subplots(figsize=(5, 5))
-pt.polys(pols, ax=ax, col="yellow", border="blue", lwd=3)
-pt.points(pts, ax=ax, col="red", cex=2);
+ax = pols.plot(col="yellow", border="blue", lwd=3)
+pts.points(ax=ax, col="red", cex=2);
 ```
 
 We'll make more fancy maps [later](9-maps.md).

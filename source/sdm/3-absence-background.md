@@ -11,95 +11,113 @@ kernelspec:
 
 # Absence and background points
 
-Some SDM algorithms (Bioclim, Domain) use only presence data. Other methods use
-absence or background data. Logistic regression is the classical approach for
-presence/absence data. With presence-only data you can substitute background
-points for absences when fitting methods that require both classes.
+Some of the early species distribution model algorithms, such as Bioclim and Domain only use 'presence' data in the modeling process. Other methods also use 'absence' data or 'background' data. Logistic regression is the classical approach to analyzing presence and absence data (and it is still much used, often implemented in a generalized linear modeling (GLM) framework). If you have a large dataset with presence/absence from a well designed survey, you should use a method that can use these data (i.e. do not use a modeling method that only considers presence data). If you only have presence data, you can still use a method that needs absence data, by substituting absence data with background data.
 
-The `terra` / *tappa* function `spat_sample` draws random points from a study
-area. Use a raster mask to exclude `NA` cells (for example, ocean). You can
-restrict the area further by cropping to an extent.
+Background data (e.g. Phillips *et al.* 2009) are not attempting to guess at absence locations, but rather to characterize environments in the study region. In this sense, background is the same, irrespective of where the species has been found. Background data establish the environmental domain of the study, whilst presence data should establish under which conditions a species is more likely to be present than on average. A closely related but different concept, that of "pseudo-absences", is also used for generating the non-presence class for logistic models. In this case, researchers sometimes try to guess where absences might occur – they may sample the whole region except at presence locations, or they might sample at places unlikely to be suitable for the species. We prefer the background concept because it requires fewer assumptions and has some coherent statistical methods for dealing with the "overlap" between presence and background points (e.g. Ward et al. 2009; Phillips and Elith, 2011).
+
+Survey-absence data have value. In conjunction with presence records, they establish where surveys have been done, and the prevalence of the species given the survey effort. That information is lacking for presence-only data, a fact that can cause substantial difficulties for modeling presence-only data well.  However, absence data can also be biased and incomplete, as discussed in the literature on detectability (e.g., Kéry *et al.*, 2010).
+
+The `spat` package has a function to sample random points (background data) from a study area. You can use a 'mask' to exclude areas with no data (`nan`), e.g. areas not on land. You can use an 'extent' to further restrict the area from which random locations are drawn.
+
+In the example below, we first get the list of filenames with the predictor raster data (discussed in detail in the next chapter). We sample from a raster with the `spat_sample` method, such that the background points are from the same geographic area, and only for places where there are values (land, in our case).
+
+Note that if the mask has the longitude/latitude coordinate reference system, the `spat_sample` method adjusts the probability of selecting a cell according to cell area, which varies by latitude.
 
 ```{code-cell} python
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-SDM = DATA / "sdm"
+# the predictors
+DATA = "../../data/"
+r = spat.rast([DATA + "sdm/bio.tif", DATA + "sdm/biome.tif"])
 
-r = pt.rast([str(SDM / "bio.tif"), str(SDM / "biome.tif")])
+# select 5000 random points
+bg = r.spat_sample(5000, "random", na_rm=True, as_points=True)
+```
 
-np.random.seed(1963)
-bg = pt.spat_sample(r, 5000, "random", na_rm=True, asPoints=True)
+And inspect the results by plotting.
+
+```{code-cell} python
+ax = r.plot(0, figsize=(7, 6))
+bg.points(ax=ax, col="black", cex=0.25);
+```
+
+Now we repeat the sampling, but limit the area of sampling using a spatial extent.
+
+```{code-cell} python
+e = spat.ext(-80, -53, -39, -22)
+bg2 = r.crop(e).spat_sample(500, "random", na_rm=True, as_points=True)
+ax = r.plot(0, figsize=(7, 6))
+e.plot(ax=ax, border="red", lwd=2)
+bg2.points(ax=ax, col="black", cex=0.25);
+```
+
+There are several approaches one could use to sample 'pseudo-absence' points, i.e., points from a more restricted area than 'background'. VanDerWal et al. (2009) sampled within a radius of presence points. Here is one way to implement that, using the *Solanum acaule* data.
+
+We first read the cleaned and subsetted *S. acaule* data that we produced in the previous chapter.
+
+```{code-cell} python
+ac = pd.read_csv(DATA + "sdm/acaule_clean.csv")
+ac = spat.vect(ac, geom=["lon", "lat"], crs="+proj=longlat +datum=WGS84")
+```
+
+We first create a 'circles' model, using an arbitrary radius of 50 km.
+
+```{code-cell} python
+# circles with a radius of 50 km
+x = ac.buffer(50000)
+pol = x.aggregate()
+```
+
+And then we take a random sample of points within the polygons. We only want one point per grid cell.
+
+```{code-cell} python
+# sample randomly from all circles
+samp1 = pol.spat_sample(500, "random", seed=999)
+```
+
+We do not want to include the same raster cells multiple times.
+
+```{code-cell} python
+pcells = r.cell_from_xy(samp1.crds())
+# remove duplicates
+pcells = np.unique(pcells)
+# back to coordinates
+xy = r.xy_from_cell(pcells)
+```
+
+Plot to inspect the results:
+
+```{code-cell} python
+ax = pol.plot(figsize=(7, 7))
+samp1.points(ax=ax, col="black", marker="+")
+spat.vect(xy).points(ax=ax, col="blue", cex=0.75);
+```
+
+Note that the blue points are not all within the polygons (circles), as they now represent the centers of the selected cells. We could choose to select only those cells that have their centers within the circles, using the `intersect` method.
+
+```{code-cell} python
+spxy = spat.vect(xy, crs="+proj=longlat +datum=WGS84")
+xyInside = spxy.intersect(x)
+len(spxy), len(xyInside)
+```
+
+Similar results could also be achieved via the methods `rasterize` or `extract`.
+
+```{code-cell} python
+# make a new, empty, smaller raster
+m = spat.rast(r[[0]]).crop(x.extent.extend(1))
+# the cells that have their center inside a circle get the value 1
+m = pol.rasterize(m, 1)
+
+# get the cell numbers from which you could sample
+v = np.flatnonzero(~np.isnan(m.values()))
+v[0:6]
 ```
 
 ```{code-cell} python
-:tags: [sdm15]
-ax = pt.plot(r, 0, figsize=(9, 6))
-pt.points(bg, ax=ax, s=4);
-```
-
-Limit sampling to a sub-region:
-
-```{code-cell} python
-e = pt.ext(-80, -53, -39, -22)
-r_sub = pt.crop(r, e)
-bg2 = pt.spat_sample(r_sub, 500, "random", na_rm=True, asPoints=True)
-
-ax = pt.plot(r, 0, figsize=(9, 6))
-pt.lines(pt.as_polygons(e), ax=ax, col="red", lwd=2)
-pt.points(bg2, ax=ax, s=8);
-```
-
-## Pseudo-absence from buffered presence
-
-VanDerWal *et al.* (2009) sampled within a radius of presence points. Below we
-use the cleaned *Solanum acaule* data with 50 km buffers.
-
-```{code-cell} python
-ac_df = pd.read_csv(SDM / "acaule_clean.csv")
-ac = pt.vect(ac_df, geom=("lon", "lat"), crs="+proj=longlat +datum=WGS84")
-
-x = pt.buffer(ac, width=50_000)
-pol = pt.aggregate(x)
-```
-
-```{code-cell} python
-mask = pt.rasterize(pol, pt.subset(r, [0]), background=np.nan)
-cell_ids = np.flatnonzero(np.isfinite(pt.values(mask).ravel()))
-rng = np.random.default_rng(999)
-chosen = rng.choice(cell_ids, size=min(500, len(cell_ids)), replace=False)
-xy = pt.xy_from_cell(r, chosen)
-samp1 = pt.vect(xy, crs=pt.crs(r))
-```
-
-```{code-cell} python
-:tags: [sdm20]
-ax = pt.plot(pol, figsize=(9, 6))
-pt.points(samp1, ax=ax, marker="+", s=12)
-pt.points(pt.vect(xy, crs=pt.crs(r)), ax=ax, s=20, col="blue");
-```
-
-Cell centers need not fall inside the circles. Keep only points inside the
-buffer polygons:
-
-```{code-cell} python
-spxy = pt.vect(xy, crs=pt.crs(r))
-xy_inside = pt.intersect(spxy, x)
-```
-
-Alternative via rasterization:
-
-```{code-cell} python
-m = pt.crop(pt.subset(r, [0]), pt.ext(x))
-m2 = pt.rasterize(x, m, background=np.nan)
-flag = np.isfinite(pt.values(m2).ravel()).astype(float)
-m2 = pt.set_values(m2, flag.reshape(m2.nrow(), m2.ncol(), order="F"))
-
-ax = pt.plot(m2, figsize=(9, 6))
-pt.lines(x, ax=ax, col="black");
+# to display the results
+ax = m.plot(legend=False, main=" ")
+x.lines(ax=ax, col="black");
 ```

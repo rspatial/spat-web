@@ -3,7 +3,7 @@ Species Distribution Modeling
 
 Robert J. Hijmans and Jane Elith
 
-Python companion to the *R* SDM tutorial at `rspatial.org <https://rspatial.org/sdm/>`__.
+The *R* version of these pages is `here <https://rspatial.org/sdm/index.html>`__.
 
 .. toctree::
    :maxdepth: 3

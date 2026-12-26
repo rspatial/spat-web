@@ -11,162 +11,177 @@ kernelspec:
 
 # Basic mathematical operations
 
-The *tappa* package supports many mathematical operations. Math operations are
-generally performed per pixel (grid cell). First we combine bands with basic
-arithmetic to calculate vegetation indices such as
-[NDVI](http://phenology.cr.usgs.gov/ndvi_foundation.php).
+The `spat` package supports many mathematical operations. Math operations are generally performed per pixel (grid cell). First we will do some basic arithmetic operations to combine bands. In the first example we write a custom math function to calculate the Normalized Difference Vegetation Index (NDVI). Learn more about [vegetation indices here](http://www.un-spider.org/links-and-resources/data-sources/daotm/daotm-vegetation) and [NDVI](https://www.usgs.gov/special-topics/remote-sensing-phenology/science/ndvi-foundation-remote-sensing-phenology).
 
 We use the same Landsat data as in Chapter 2.
 
 ```{code-cell} python
-from pathlib import Path
 import numpy as np
-import pandas as pd
 import matplotlib.pyplot as plt
-from sklearn.decomposition import PCA
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-RS = DATA / "rs"
-rfiles = [str(RS / f"LC08_044034_20170614_B{i}.tif") for i in range(1, 12)]
-landsat = pt.rast(rfiles)
-pt.set_names(landsat, [f"B{i}" for i in range(1, 12)])
-landsat_rgb = pt.subset(landsat, [3, 2, 1])   # R,G,B = bands 4,3,2
-landsat_fcc = pt.subset(landsat, [4, 3, 2])   # NIR,R,G = bands 5,4,3
+DATA = "../../data/"
+rfiles = [DATA + f"rs/LC08_044034_20170614_B{i}.tif" for i in range(1, 12)]
+landsat = spat.rast(rfiles)
+landsat.names = [f"B{i}" for i in range(1, 12)]
+landsatRGB = landsat[["B4", "B3", "B2"]]
+landsatFCC = landsat[["B5", "B4", "B3"]]
 ```
 
 ## Vegetation indices
 
-A general ratio-based vegetation index function:
+Let's define a general function for a ratio based (vegetation) index. In the function below, `img` is a multi-layer SpatRaster object and `k` and `i` are the names (or the numbers) of the layers used to compute the vegetation index. We use names that match the band numbers of Landsat 8.
 
 ```{code-cell} python
-:tags: [rs3vi]
 def vi(img, k, i):
-    """Band indices are 0-based layer positions."""
-    bk = pt.subset(img, [k])
-    bi = pt.subset(img, [i])
+    bk = img[k]
+    bi = img[i]
     return (bk - bi) / (bk + bi)
 ```
 
 ```{code-cell} python
-:tags: [rs3ndvi]
-# Landsat: NIR = layer 4, red = layer 3 (0-based)
-ndvi = vi(landsat, 4, 3)
-pt.plot(ndvi, col=plt.cm.terrain(np.linspace(1, 0, 10)),
-        main="NDVI", figsize=(6, 5));
+# For Landsat 8 NIR = 5, red = 4.
+ndvi = vi(landsat, "B5", "B4")
+ndvi.names = ["ndvi"]
+ndvi.plot(col="YlGn", main="NDVI");
 ```
 
-The same result can be obtained with band arithmetic on subset layers (as in the
-`vi()` helper above). The `lapp()` function requires raster values in memory;
-for large file-backed images, prefer layer-wise expressions as shown here.
+You can see the variation in greenness from the plot.
 
-**Question 1**: *Adapt the code to compute indices that highlight water and
-built-up areas (use the spectral profile plots or
-[this reference](https://www.harrisgeospatial.com/docs/BackgroundOtherIndices.htm)).*
+Below is an alternative way to accomplish this. First write a general function that can compute 2-layer NDVI type indices.
+
+```{code-cell} python
+def vi2(x, y):
+    return (x - y) / (x + y)
+```
+
+And use that function as an argument in `lapp`. The function gets a *numpy* array for each layer.
+
+```{code-cell} python
+ndvi2 = landsat[["B5", "B4"]].lapp(vi2)
+ndvi2.plot(col="YlGn", main="Landsat-NDVI");
+```
+
+__Question 1__: *Adapt the code shown above to compute indices to identify i) water and ii) built-up. Hint: Use the spectral profile plot to find the bands having maximum and minimum reflectance for these two classes. Or read about it [here](https://www.harrisgeospatial.com/docs/BackgroundOtherIndices.htm).*
 
 ## Histogram
 
+We can explore the distribution of values contained within our raster using `hist` to produce a histogram. We use a `maxcell` that is large enough to use all the cells, not just a sample. Histograms are often useful in identifying outliers and bad data values in our raster data.
+
 ```{code-cell} python
-:tags: [rs2hist]
-vals = pt.values(ndvi).ravel()
-vals = vals[np.isfinite(vals)]
-plt.hist(vals, bins=30, color="wheat", range=(-0.5, 1))
-plt.xlabel("NDVI"); plt.ylabel("Frequency")
-plt.title("NDVI values");
+ax = ndvi.hist(bins=30, range=(-0.5, 1), color="wheat", main="NDVI values", maxcell=ndvi.ncell)
+ax.set_xlabel("NDVI");
 ```
 
-**Question 2**: *Make histograms of the vegetation indices from Question 1.*
+We will refer to this histogram for the following sub-section on thresholding.
+
+__Question 2__: *Make histograms of the values of the vegetation indices developed in question 1.*
 
 ## Thresholding
 
-Cells with NDVI > 0.4 are likely vegetation. Mask values below 0.4:
+We can apply basic rules to get an estimate of spatial extent of different Earth surface features. Note that NDVI values are standardized and range between -1 to +1. Higher values indicate more green cover.
+
+Cells with NDVI values greater than 0.4 are definitely vegetation. The following operation masks all cells that are perhaps not vegetation (NDVI < 0.4).
 
 ```{code-cell} python
-:tags: [rs3veg1]
-veg = pt.clamp(ndvi, lower=0.4, values=False)
-pt.plot(veg, main="Vegetation", figsize=(6, 5));
+veg = ndvi.clamp(0.4, values=False)
+veg.plot(main="Vegetation");
 ```
 
-Map the peak between 0.25 and 0.3 in the NDVI histogram:
+Let's map the area that corresponds to the peak between 0.25 and 0.3 in the NDVI histogram.
 
 ```{code-cell} python
-:tags: [rs3land]
 rcl = [[-np.inf, 0.25, np.nan],
-       [0.25, 0.30, 1],
-       [0.30, np.inf, np.nan]]
-land = pt.classify(ndvi, rcl)
-pt.plot(land, main="What is it?", figsize=(6, 5));
+       [0.25, 0.3, 1],
+       [0.3, np.inf, np.nan]]
+land = ndvi.classify(rcl)
+land.plot(main="What is it?");
 ```
 
-Overlay on the RGB composite:
+You can plot `land` on top of the `landsatRGB` raster to find out.
 
 ```{code-cell} python
-:tags: [rs3rgb1]
-ax = pt.plot_rgb(landsat_rgb, stretch="lin", figsize=(6, 5))
-pt.polys(pt.as_polygons(land), ax=ax, facecolor="none",
-         edgecolor="yellow", linewidth=1);
+ax = landsatRGB.plot_rgb(stretch="lin", axes=True)
+land.plot(col=["yellow"], ax=ax, legend=False, main=" ", na_color=None);
 ```
 
-Create classes for different vegetation intensity:
+You can also create classes for different intensity of vegetation.
 
 ```{code-cell} python
-:tags: [rs3veg2]
-vegc = pt.classify(ndvi, [0.25, 0.4, 0.5, 1.0])
-pt.plot(vegc, col=plt.cm.terrain(np.linspace(1, 0, 4)),
-        main="NDVI based thresholding", figsize=(6, 5));
+vegc = ndvi.classify([-1, 0.25, 0.3, 0.4, 0.5, 1])
+vegc.plot(col="YlGn", main="NDVI based thresholding");
 ```
 
-**Question 3**: *Can you find water using thresholding of NDVI or other
-indices?*
+__Question 3__: *Is it possible to find water using thresholding of NDVI or any other indices?*
 
 ## Principal component analysis
 
+Multi-spectral data are sometimes transformed to help reduce the dimensionality and noise in the data. The principal components transform is a generic data reduction method that can be used to create a few uncorrelated bands from a larger set of correlated bands.
+
+You can calculate the same number of principal components as the number of input bands. The first principal component (PC) explains the largest percentage of variance and other PCs explain the additional variance in decreasing order.
+
 ```{code-cell} python
-:tags: [rs3pca1]
-np.random.seed(1)
-sr = pt.spat_sample(landsat, 10000)
-bands = [c for c in sr.columns if c not in ("cell", "x", "y")]
-plt.scatter(sr[bands[4]], sr[bands[3]], s=1, alpha=0.2)
-plt.xlabel("NIR"); plt.ylabel("Red")
-plt.title("NIR-Red plot");
+sr = landsat.spat_sample(10000)
+sr.plot.scatter("B4", "B5", s=1, title="NIR-Red plot");
+```
+
+This is known as a vegetation and soil-line plot (the same as the scatter plot in the previous chapter).
+
+```{code-cell} python
+from sklearn.decomposition import PCA
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+# standardize the values, and compute the principal components
+pca = make_pipeline(StandardScaler(), PCA())
+pca.fit(sr)
+
+# variance of the components
+pca[-1].explained_variance_.round(3)
 ```
 
 ```{code-cell} python
-:tags: [rs3pca2]
-band_cols = [c for c in sr.columns if c not in ("cell", "x", "y")]  # all bands
-X = sr[band_cols].to_numpy()
-pca = PCA().fit(X)
-print("Explained variance ratio:", pca.explained_variance_ratio_.round(3))
-plt.plot(np.cumsum(pca.explained_variance_ratio_), "o-")
-plt.xlabel("Component"); plt.ylabel("Cumulative variance")
-plt.title("Scree plot");
+plt.bar(range(1, 12), pca[-1].explained_variance_)
+plt.xlabel("Component")
+plt.ylabel("Variance");
 ```
 
-Apply the first two principal components to the full image:
+We use a function to restrict prediction to the first two principal components.
 
 ```{code-cell} python
-:tags: [rs3pca2b]
-flat = pt.values(landsat)
-nrow, ncol = landsat.nrow(), landsat.ncol()
-pc = pca.transform(flat)[:, :2]
-pci = pt.rast([
-    pt.set_values(pt.subset(landsat, [0]), pc[:, 0].reshape(nrow, ncol, order="F")),
-    pt.set_values(pt.subset(landsat, [0]), pc[:, 1].reshape(nrow, ncol, order="F")),
-])
-pt.set_names(pci, ["PC1", "PC2"])
-pt.plot(pci, figsize=(10, 4));
+def pca_predict2(model, data):
+    return model.transform(data)[:, 0:2]
+
+pci = landsat.predict(pca, pca_predict2)
+pci.names = ["PC1", "PC2"]
+pci.plot(figsize=(9, 3.5));
 ```
 
-Threshold the second component:
+The first principal component highlights the boundaries between different land use classes. It is difficult to understand what the second principal component is highlighting. Let's try thresholding again:
 
 ```{code-cell} python
-:tags: [rs3rgb2]
-rcl = [[-np.inf, -3, np.nan], [-3, -2, 0], [-2, -1, 1], [-1, 0, 2],
-       [0, 1, 3], [1, 2, 4], [2, 6, 5], [6, np.inf, np.nan]]
-pc_class = pt.classify(pt.subset(pci, [1]), rcl)
-
-fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-pt.plot_rgb(landsat_fcc, stretch="lin", ax=axes[0], main="False Color")
-pt.plot(pc_class, ax=axes[1], main="PCA")
-plt.tight_layout();
+# quick look at the histogram of second component
+pci["PC2"].hist(maxcell=pci.ncell);
 ```
+
+```{code-cell} python
+rcl = [[-np.inf, -3, np.nan],
+       [-3, -2, 0],
+       [-2, -1, 1],
+       [-1, 0, 2],
+       [0, 1, 3],
+       [1, 2, 4],
+       [2, 6, 5],
+       [6, np.inf, np.nan]]
+pcClass = pci["PC2"].classify(rcl)
+```
+
+Now plot the results.
+```{code-cell} python
+fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+landsatFCC.plot_rgb(stretch="lin", ax=axes[0])
+axes[0].set_title("False Color")
+pcClass.plot(type="classes", main="PCA", ax=axes[1]);
+```
+
+To learn more about the information contained in the vegetation and soil line plots read this paper by [Gitelson et al.](https://www.tandfonline.com/doi/abs/10.1080/01431160110107806). Also see these details about [PCA](http://cires.colorado.edu/esoc/sites/default/files/class-files/GEOG%204110_5100%20Lecture%2015%20%28Mahsa%29.pdf) and an extension of PCA in remote sensing, [Tasseled-cap Transformation](http://wiki.landscapetoolbox.org/doku.php/remote_sensing_methods:tasseled-cap_transformation).

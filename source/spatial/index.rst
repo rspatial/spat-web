@@ -1,5 +1,7 @@
-Spatial data with *tappa*
-=========================
+Spatial data with *spat*
+========================
+
+The *R* version of these pages is `here <https://rspatial.org/spatial/index.html>`__.
 
 .. toctree::
 	:maxdepth: 3

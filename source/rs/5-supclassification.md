@@ -11,257 +11,271 @@ kernelspec:
 
 # Supervised Classification
 
-Here we explore supervised classification for land use / land cover (LULC)
-mapping. We use Classification and Regression Trees (CART) from
-`scikit-learn` as an analogue of R's `rpart` package.
+Here we explore supervised classification for a simple land use land cover (LULC) mapping task. Various supervised classification algorithms exist, and the choice of algorithm can affect the results. Here we explore two related algorithms (CART and Random Forest).
 
-In supervised classification we have prior knowledge of land-cover types from
-field work, reference data, or visual interpretation. Training sites provide
-spectral signatures used to fit the classifier.
+In supervised classification, we have prior knowledge about some of the land-cover types through, for example, fieldwork, reference spatial data or interpretation of high resolution imagery (such as available on Google maps). Specific sites in the study area that represent homogeneous examples of these known land-cover types are identified. These areas are commonly referred to as training sites because the spectral properties of these sites are used to train the classification algorithm.
 
-Steps:
+The following example uses a Classification and Regression Trees (CART) classifier (Breiman et al. 1984) ([further reading](https://doi.org/10.1016/S0034-4257%2897%2900049-7)) to predict land use land cover classes in the study area.
 
-- Create sample sites
-- Extract reflectance values at sample locations
-- Train the classifier
-- Classify the Landsat image
-- Evaluate accuracy
+We will take the following steps:
+
+* Create sample sites used for classification
+* Extract cell values from Landsat data for the sample sites
+* Train the classifier using training samples
+* Classify the Landsat data using the trained model
+* Evaluate the accuracy of the model
+
+## Landsat data to classify
+Here is our Landsat data.
 
 ```{code-cell} python
-from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from sklearn.tree import DecisionTreeClassifier, plot_tree
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-RS = DATA / "rs"
-
-
-def predict_raster_proba(r, model):
-    """Apply a fitted sklearn classifier; return per-class probability layers."""
-    flat = pt.values(r)
-    nrow, ncol = r.nrow(), r.ncol()
-    valid = np.all(np.isfinite(flat), axis=1)
-    proba = np.full((flat.shape[0], len(model.classes_)), np.nan)
-    proba[valid] = model.predict_proba(flat[valid])
-    layers = []
-    for i, cls in enumerate(model.classes_):
-        layer = proba[:, i].reshape(nrow, ncol, order="F")
-        layers.append(pt.set_values(pt.subset(r, [0]), layer))
-    out = pt.rast(layers)
-    pt.set_names(out, [str(c) for c in model.classes_])
-    return out
-```
-
-## Landsat data to classify
-
-```{code-cell} python
-:tags: [landsat]
-raslist = [str(RS / f"LC08_044034_20170614_B{i}.tif") for i in range(2, 8)]
-landsat = pt.rast(raslist)
-pt.set_names(landsat, ["blue", "green", "red", "NIR", "SWIR1", "SWIR2"])
-landsat
+# We read the 6 bands from the Landsat image we previously used
+DATA = "../../data/"
+raslist = [DATA + f"rs/LC08_044034_20170614_B{i}.tif" for i in range(2, 8)]
+landsat = spat.rast(raslist)
+landsat.names = ["blue", "green", "red", "NIR", "SWIR1", "SWIR2"]
 ```
 
 ## Reference data
 
+Training and/or validation data can come from a variety of sources. In this example, we use some training polygons we have already collected from other sources. We have already used this for making the spectral plots. There are 5 distinct classes --- built, cropland, fallow, open, and water --- and we hope to find the pixels that belong to these categories based on our knowledge of training sites.
+
 ```{code-cell} python
-:tags: [samples]
-samp = pt.vect(str(RS / "lcsamples.gpkg"))
-ax = pt.plot(samp, y="class", col="Set1", figsize=(6, 5))
-pt.text(samp, "class", ax=ax, cex=0.7);
+# load polygons with land use land cover information
+samp = spat.vect(DATA + "rs/lcsamples.gpkg")
+
+# check the distribution of the polygons
+ax = samp.plot()
+samp.text("class", ax=ax);
+```
+
+Next we generate random points within the polygons.
+
+```{code-cell} python
+# generate point samples from the polygons
+ptsamp = samp.spat_sample(200, "random", seed=1)
+ptsamp.plot("class", col="Set1");
+```
+
+Alternatively, we can generate the training and validation sample sites using reference land use land cover data. For example, the [National Land Cover Database 2011 (NLCD 2011)](https://www.mrlc.gov/nlcd2011.php) is a land cover product for the United States. NLCD is a 30-m Landsat-based land cover database spanning 4 epochs (1992, 2001, 2006 and 2011). NLCD 2011 is based primarily on a decision-tree classification of circa 2011 Landsat data.
+
+Details of the classes mapped in NLCD 2011 can be found [here](https://www.mrlc.gov/node/181). It has two pairs of class values and names that correspond to the levels of land use and land cover classification system. These levels usually represent the level of complexity, level I being the simplest with broad land use land cover categories. Read [this report by Anderson et al](https://pubs.usgs.gov/pp/0964/report.pdf) to learn more about this land use and land cover classification system.
+
+```{code-cell} python
+nlcd = spat.rast(DATA + "rs/nlcd-L1.tif")
+nlcd.names = ["nlcd2001", "nlcd2011"]
+
+# assign class names as categories (levels)
+nlcdclass = ["Water", "Developed", "Barren", "Forest", "Shrubland", "Herbaceous", "Cultivated", "Wetlands"]
+classdf = pd.DataFrame({"value": [1, 2, 3, 4, 5, 7, 8, 9], "names": nlcdclass})
+nlcd2011 = nlcd["nlcd2011"].set_levels(classdf)
+
+# colors (as hexadecimal codes)
+classcolor = ["#5475A8", "#B50000", "#D2CDC0", "#38814E", "#AF963C", "#D1D182", "#FBF65D", "#C8E6F8"]
+
+# plot the locations on top of the original nlcd raster
+ax = nlcd2011.plot(col=classcolor)
+ptlonlat = ptsamp.project(nlcd2011.crs)
+ptlonlat.points(ax=ax, col="black", cex=0.5);
+```
+
+Generate sample sites from the NLCD SpatRaster.
+
+```{code-cell} python
+# Sampling
+samp2011 = nlcd2011.spat_sample(200, method="regular")
+
+# Number of samples in each class
+samp2011.value_counts()
+```
+
+## Extract reflectance values for the training sites
+
+Once we have the training sites, we can extract the cell values from each layer in `landsat`. These values will be the predictor variables and "class" from `ptsamp` will be the response variable.
+
+```{code-cell} python
+# extract the reflectance values for the locations
+df = landsat.extract(ptsamp, id=False)
+
+# Quick check for the extracted values
+df.head()
 ```
 
 ```{code-cell} python
-:tags: [sample-points]
-import geopandas as gpd
-from shapely.geometry import Point
-
-def sample_polygons(gpkg, n, seed=0):
-    gdf = gpd.read_file(gpkg)
-    rng = np.random.default_rng(seed)
-    pts, classes = [], []
-    bounds = gdf.total_bounds
-    while len(pts) < n:
-        x, y = rng.uniform(bounds[0], bounds[2]), rng.uniform(bounds[1], bounds[3])
-        p = Point(x, y)
-        for _, row in gdf.iterrows():
-            if row.geometry.contains(p):
-                pts.append((x, y))
-                classes.append(row["class"])
-                break
-    v = pt.vect(np.array(pts), crs=str(gdf.crs))
-    return pt.set_values(v, pd.DataFrame({"class": classes}))
-
-ptsamp = sample_polygons(RS / "lcsamples.gpkg", 200, seed=1)
-pt.plot(ptsamp, y="class", col="Set1", figsize=(6, 5));
-```
-
-Alternatively, sample from NLCD 2011:
-
-```{code-cell} python
-:tags: [nlcd]
-nlcd = pt.rast(str(RS / "nlcd-L1.tif"))
-pt.set_names(nlcd, ["nlcd2001", "nlcd2011"])
-nlcd2011 = pt.subset(nlcd, [1])
-
-nlcdclass = ["Water", "Developed", "Barren", "Forest",
-             "Shrubland", "Herbaceous", "Cultivated", "Wetlands"]
-levels_df = pd.DataFrame({"id": [1, 2, 3, 4, 5, 7, 8, 9],
-                          "names": nlcdclass})
-nlcd2011 = pt.set_levels(nlcd2011, levels_df)
-classcolor = ["#5475A8", "#B50000", "#D2CDC0", "#38814E",
-              "#AF963C", "#D1D182", "#FBF65D", "#C8E6F8"]
-
-ax = pt.plot(nlcd2011, col=classcolor, figsize=(6, 5))
-ptlonlat = pt.project(ptsamp, pt.crs(nlcd2011))
-pt.points(ptlonlat, ax=ax, color="black", s=8);
-```
-
-```{code-cell} python
-samp2011 = pt.spat_sample(nlcd2011, size=200, method="regular")
-samp2011.value_counts().head()
-```
-
-## Extract reflectance values for training sites
-
-```{code-cell} python
-:tags: [extractvalues]
-df = pt.extract(landsat, ptsamp, ID=False)
-pts_df = pt.vect_as_df(ptsamp)
-sampdata = pd.DataFrame({"class": pts_df["class"].values})
-sampdata = pd.concat([sampdata, df], axis=1)
-sampdata.head()
+# combine lulc class information with extracted values
+sampdata = df.copy()
+sampdata.insert(0, "class", ptsamp["class"])
 ```
 
 ## Train the classifier
 
-```{code-cell} python
-:tags: [cart-train]
-feature_cols = [c for c in sampdata.columns if c != "class"]
-X = sampdata[feature_cols].to_numpy()
-y = sampdata["class"].to_numpy()
+Now we will train the classification algorithm using the `sampdata` dataset. We use the *scikit-learn* package.
 
-cartmodel = DecisionTreeClassifier(min_samples_split=5, random_state=0)
-cartmodel.fit(X, y)
-cartmodel
+```{code-cell} python
+from sklearn.tree import DecisionTreeClassifier
+
+# Train the model
+xvars = landsat.names
+cartmodel = DecisionTreeClassifier(min_samples_split=5, min_samples_leaf=2, max_depth=5, random_state=1)
+cartmodel.fit(sampdata[xvars], sampdata["class"])
+```
+
+One of the primary reasons behind choosing a CART model is to have a closer look at the classification model. Unlike other models, CART provides a very simple way of inspecting and plotting the model structure.
+
+```{code-cell} python
+from sklearn.tree import export_text, plot_tree
+
+# print trained model
+print(export_text(cartmodel, feature_names=xvars))
 ```
 
 ```{code-cell} python
-:tags: [cart-plot]
-fig, ax = plt.subplots(figsize=(8, 6))
-plot_tree(cartmodel, feature_names=feature_cols, class_names=cartmodel.classes_,
-          filled=True, ax=ax, fontsize=8);
-plt.tight_layout();
+# Plot the trained classification tree
+fig, ax = plt.subplots(figsize=(10, 7))
+plot_tree(cartmodel, feature_names=xvars, class_names=cartmodel.classes_, filled=True, ax=ax);
 ```
+
+See the [documentation](https://scikit-learn.org/stable/modules/generated/sklearn.tree.DecisionTreeClassifier.html) of `DecisionTreeClassifier` for the parameters that you can set for building the model. For example, `ccp_alpha` can be used to prune the tree, based on its cost-complexity.
 
 ## Classify
 
-Layer names in the prediction raster must match the training features.
+Now that we have our trained classification model (`cartmodel`), we can use it to make predictions, that is, to classify all cells in the `landsat` SpatRaster.
+
+**Important** The layer names in the SpatRaster should exactly match those that were used to train the model. This will be the case if the same SpatRaster object was used (via extract) to obtain the values to fit the model. Otherwise you need to specify the matching names.
 
 ```{code-cell} python
-:tags: [prediction]
-classified = predict_raster_proba(landsat, cartmodel)
+classified = landsat.predict(cartmodel, lambda m, d: m.predict_proba(d), na_rm=True)
+classified.names = cartmodel.classes_
 classified
-pt.plot(classified, figsize=(10, 4));
 ```
 
-Pick the class with highest probability per cell:
+```{code-cell} python
+classified.plot(type="continuous", figsize=(10, 6));
+```
+
+Observe that there are 5 layers in the `classified` object, each layer representing the probability of a particular LULC class. Below, we make a SpatRaster that shows, for each grid cell, the LULC class with the highest probability. (You can get this directly with `landsat.predict(cartmodel, na_rm=True)`.)
 
 ```{code-cell} python
-:tags: [combine-results1]
-proba = np.stack([pt.values(pt.subset(classified, [i])).reshape(
-    classified.nrow(), classified.ncol(), order="F")
-    for i in range(pt.nlyr(classified))])
-winner = np.nanargmax(proba, axis=0) + 1
-lulc = pt.set_values(pt.subset(classified, [0]), winner.astype(float))
+lulc = classified.which_max()
+lulc
+```
+
+The values are the numbers of the layers, starting at zero. To make a nice map, we make the raster categorical, using `set_levels`; and we provide custom colors.
+
+```{code-cell} python
+cls = ["built", "cropland", "fallow", "open", "water"]
+lulc = lulc.set_levels(pd.DataFrame({"id": range(5), "class": cls}))
+lulc.names = ["class"]
 lulc
 ```
 
 ```{code-cell} python
-:tags: [combine-results2]
-cls = ["built", "cropland", "fallow", "open", "water"]
-levels_df = pd.DataFrame({"id": list(range(1, 6)), "names": cls})
-lulc = pt.set_levels(lulc, levels_df)
 mycolor = ["darkred", "yellow", "burlywood", "cyan", "blue"]
-pt.plot(lulc, col=mycolor, figsize=(7, 6));
+lulc.plot(col=mycolor);
 ```
+
+If you are not satisfied with the results, you can select more samples and use additional predictor variables to see if you can improve the classification. The choice of classifier (algorithm) also plays an important role. Next we show how to test the performance of the classification model.
 
 ## Model evaluation
 
-Five-fold cross-validation:
+This section discusses how to assess the accuracy of the model to get an idea of how accurate the classified map might be. Two widely used measures in remote sensing are "overall accuracy" and "kappa". You can perform the accuracy assessment using the independent samples.
+
+To evaluate any model, you can use k-fold cross-validation (you can also do single-fold). In this technique the data used to fit the model is split into `k` groups (typically 5 groups). In turn, one of the groups will be used for model testing, while the rest of the data is used for model training (fitting).
 
 ```{code-cell} python
-:tags: [kfold-setup]
-np.random.seed(99)
+rng = np.random.default_rng(99)
+
+# number of folds
 k = 5
-j = np.random.randint(1, k + 1, size=len(sampdata))
-pd.Series(j).value_counts().sort_index()
+j = rng.permutation(np.arange(len(sampdata)) % k)
+np.bincount(j)
 ```
 
-```{code-cell} python
-:tags: [k-fold]
-rows = []
-for fold in range(1, k + 1):
-    train = sampdata[j != fold]
-    test = sampdata[j == fold]
-    cart = DecisionTreeClassifier(min_samples_split=5, random_state=0)
-    cart.fit(train[feature_cols], train["class"])
-    pred = cart.predict(test[feature_cols])
-    rows.append(pd.DataFrame({"observed": test["class"].values,
-                              "predicted": pred}))
-y = pd.concat(rows, ignore_index=True)
-```
+Now we train and test the model five times, each time computing the predictions and storing that with the actual values in a list. Later we use the list to compute the final accuracy.
 
 ```{code-cell} python
-:tags: [confusion-matrix]
+x = []
+for i in range(k):
+    train = sampdata[j != i]
+    test = sampdata[j == i]
+    cart = DecisionTreeClassifier(min_samples_split=5, min_samples_leaf=2, max_depth=5, random_state=1)
+    cart.fit(train[xvars], train["class"])
+    pc = cart.predict(test[xvars])
+    # create a DataFrame using the reference and prediction
+    x.append(pd.DataFrame({"observed": test["class"], "predicted": pc}))
+```
+
+Now combine the five list elements into a single `DataFrame`, and compute a confusion matrix.
+
+```{code-cell} python
+y = pd.concat(x)
+
+# confusion matrix
 conmat = pd.crosstab(y["observed"], y["predicted"])
 conmat
 ```
 
-**Question 1**: *Comment on mis-classification between classes.*
+__Question 1__: *Comment on the misclassification between different classes.*
 
-**Question 2**: *How could you improve accuracy?*
+__Question 2__: *Can you think of ways to improve the accuracy?*
 
-Overall accuracy and kappa:
+Compute the overall accuracy and the "kappa" statistic.
+
+Overall accuracy:
 
 ```{code-cell} python
-:tags: [overallaccuracy]
+# number of total cases/samples
 n = conmat.to_numpy().sum()
-diag = np.diag(conmat.to_numpy())
+n
+```
+
+```{code-cell} python
+# number of correctly classified cases per class
+diag = np.diag(conmat)
+
+# Overall Accuracy
 OA = diag.sum() / n
-print("Overall accuracy:", round(OA, 3))
+OA
 ```
+
+Kappa:
 
 ```{code-cell} python
-:tags: [kappa]
-cm = conmat.to_numpy().astype(float)
-rowsums = cm.sum(axis=1) / n
-colsums = cm.sum(axis=0) / n
-exp_acc = (rowsums * colsums).sum()
-kappa = (OA - exp_acc) / (1 - exp_acc)
-print("Kappa:", round(kappa, 3))
+# observed (true) cases per class
+rowsums = conmat.sum(axis=1)
+p = rowsums / n
+
+# predicted cases per class
+colsums = conmat.sum(axis=0)
+q = colsums / n
+
+expAccuracy = (p * q).sum()
+kappa = (OA - expAccuracy) / (1 - expAccuracy)
+kappa
 ```
 
-Producer and user accuracy:
+Producer and user accuracy. The producer accuracy is the fraction of the observed (true) cases of a class that was predicted correctly. The user accuracy is the fraction of the cases predicted to be of a class that really are of that class.
 
 ```{code-cell} python
-:tags: [user-producer]
-PA = diag / cm.sum(axis=0)
-UA = diag / cm.sum(axis=1)
-pd.DataFrame({"producerAccuracy": PA, "userAccuracy": UA},
-             index=conmat.index)
+# Producer accuracy
+PA = diag / rowsums
+
+# User accuracy
+UA = diag / colsums
+
+outAcc = pd.DataFrame({"producerAccuracy": PA, "userAccuracy": UA})
+outAcc
 ```
 
-**Question 3**: *Repeat the classification with
-`sklearn.ensemble.RandomForestClassifier`.*
+__Question 3__: *Perform the classification using the Random Forest classifier (`RandomForestClassifier`) from the* `scikit-learn` *package.*
 
-**Question 4**: *Plot CART and Random Forest results side-by-side.*
+__Question 4__: *Plot the results of the CART and Random Forest classifiers side-by-side.*
 
-**Question 5 (optional)**: *Repeat for other years (e.g.
-`centralvalley-2001LE7.tif`) using NLCD 2001.*
+__Question 5 (optional)__: *Repeat the steps for other years using Random Forest*. For example you can use the cloud-free composite image `data/rs/centralvalley-2001LE7.tif`. This data is collected by the [Landsat 7](https://landsat.gsfc.nasa.gov/landsat-7/) platform. You can use the [National Land Cover Database 2001 (NLCD 2001)](https://www.mrlc.gov/nlcd2011.php) subset of the California Central Valley for generating training sites.
 
-**Question 6 (optional)**: *Investigate the effect of training sample size
-(100, 50, 25 per class).*
+__Question 6 (optional)__: *We have trained the classifiers using unequal samples for each class. Investigate the effect of sample size on classification. Repeat the steps with different subsets, e.g. a sample size of 100, 50, 25 per class, and compare the results. Use the same holdout samples for model evaluation.*

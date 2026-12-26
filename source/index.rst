@@ -1,11 +1,11 @@
-Spatial Data Science with Python and "tappa"
-============================================
+Spatial Data Science with Python and "spat"
+===========================================
 
 These resources teach spatial data analysis and modeling with *Python*. *Python*
 is a widely used programming language with a rich scientific stack
 (*NumPy*, *pandas*, *matplotlib*, ...). The
-`tappa <https://github.com/rspatial/tappa>`__ package brings the *terra* spatial
-data model to Python and is used throughout these tutorials.
+`spat <https://rspatial.github.io/spat/>`__ package brings the methods of the *R*
+package *terra* to Python and is used throughout these tutorials.
 
 If you are new to *Python*, we recommend you first work through the
 `official Python tutorial <https://docs.python.org/3/tutorial/>`__ and the
@@ -15,7 +15,7 @@ introduction before you start here.
 
 .. topic:: 1. `Spatial data manipulation with Python <spatial/index.html>`__
 
-  | Read this to learn about the basics of reading, writing, and manipulating spatial data with *tappa*. (`pdf <spatial/Spatialdata.pdf>`__)
+  | Read this to learn about the basics of reading, writing, and manipulating spatial data with *spat*. (`pdf <spatial/Spatialdata.pdf>`__)
   |
 
 
@@ -52,9 +52,9 @@ introduction before you start here.
 Manuals
 -------
 
-.. topic:: I. `The tappa package <pkg/index.html>`__
+.. topic:: I. `The spat package <pkg/index.html>`__
 
-  | A detailed description of the methods in the tappa package. (`pdf <pkg/tappaPackage.pdf>`__)
+  | A detailed description of the methods in the spat package. (`pdf <pkg/spatPackage.pdf>`__)
   |
 
 

@@ -11,153 +11,159 @@ kernelspec:
 
 # Creating SpatRaster objects
 
-A `SpatRaster` can easily be created from scratch using `pt.rast()`. The default
-settings create a global raster data structure with a longitude/latitude
-coordinate reference system and 1° × 1° cells. You can change these settings by
-providing additional arguments such as `xmin`, `nrow`, `ncol`, and/or `crs`. You
-can also change geometry after creating the object. If you set the projection,
-this is only to properly define it, not to change it. To transform a
-`SpatRaster` to another coordinate reference system (projection) you can use
-`pt.project()`.
+A `SpatRaster` can easily be created from scratch using the function `spat.rast`. The
+default settings will create a global raster data structure with a longitude/latitude
+coordinate reference system and 1 by 1 degree cells. You can change these settings by
+providing additional arguments such as `xmin`, `nrows`, `ncols`, and/or `crs`, to the
+function. If you set the CRS, this is only to properly define it, not to change it. To
+transform a `SpatRaster` to another coordinate reference system (projection) you can use
+the `project` method.
 
-Here is an example of creating and changing a `SpatRaster` object `x` from
-scratch.
+Here is an example of creating a `SpatRaster` object from scratch, with the default
+geometry parameters.
 
 ```{code-cell} python
-:tags: [raster-1a]
-from pathlib import Path
 import numpy as np
-import matplotlib.pyplot as plt
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
+x = spat.rast()
+x
+```
+
+With other parameters
+
+```{code-cell} python
+x = spat.rast(ncols=36, nrows=18, xmin=-1000, xmax=1000, ymin=-100, ymax=900)
+x.res
+```
+
+To get a `SpatRaster` with another spatial resolution, but with the same extent as an
+existing object you can do
+
+```{code-cell} python
+x = spat.rast(extent=x.extent, resolution=100)
+x.res
+```
+
+```{code-cell} python
+x.ncol
+```
+
+And with another number of columns (this affects the resolution)
+
+```{code-cell} python
+x = spat.rast(extent=x.extent, ncols=18, nrows=x.nrow)
+x.res
+```
+
+Set the coordinate reference system (CRS) (define the projection)
+
+```{code-cell} python
+x.crs = "+proj=utm +zone=48 +datum=WGS84"
+x
+```
+
+The object `x` created in the example above only consists of a "skeleton", that is, we
+have defined the number of rows and columns, and where the raster is located in
+geographic space, but there are no cell-values associated with it. Setting and accessing
+values is illustrated below.
+
+```{code-cell} python
+r = spat.rast(ncols=10, nrows=10)
+r.ncell, r.has_values
+```
+
+Use the `set_values` method. For example
+
+```{code-cell} python
+r = r.set_values(range(r.ncell))
+# or
 rng = np.random.default_rng(0)
+r = r.set_values(rng.random(r.ncell))
 
-# SpatRaster with default geometry parameters
-x = pt.rast()
-x
+r.has_values
 ```
 
-With other parameters:
-
 ```{code-cell} python
-:tags: [raster-1aa]
-x = pt.rast(ncols=36, nrows=18, xmin=-1000, xmax=1000, ymin=-100, ymax=900)
-pt.res(x)
+r.values()[:10]
 ```
 
-Change the spatial resolution of an existing object. Many *terra* setters that
-mutate in place have *tappa* equivalents that return a new raster:
-
 ```{code-cell} python
-:tags: [raster-1aaa]
-ext = pt.ext(x)
-x = pt.rast(extent=ext, resolution=100.0)
-pt.res(x)
-pt.ncol(x)
+r.plot(main="Raster with 100 cells", figsize=(7, 3.5));
 ```
 
-Set the coordinate reference system (CRS) — define the projection:
+Values are not lost when changing the extent. This change adjusts the resolution, but does
+not change the number of rows or columns.
 
 ```{code-cell} python
-:tags: [raster-1aaab]
-x.set_crs("+proj=utm +zone=48 +datum=WGS84")
-x
+r.has_values, r.res, r.xmax
 ```
 
-The object `x` created above only consists of a "skeleton": we have defined the
-number of rows and columns and where the raster is located in geographic space,
-but there are no cell values associated with it. Setting and accessing values is
-illustrated below.
-
 ```{code-cell} python
-:tags: [raster-1b]
-r = pt.rast(ncols=10, nrows=10)
-pt.ncell(r), pt.has_values(r)
-
-r = pt.set_values(r, np.arange(1, pt.ncell(r) + 1, dtype=float))
-r = pt.set_values(r, rng.uniform(0, 1, pt.ncell(r)))
-
-pt.has_values(r), pt.sources(r)
-pt.values(r).ravel()[:10]
-
-pt.plot(r, main="Raster with 100 cells", figsize=(5, 3.5));
-```
-
-In some cases, for example when you change the number of columns or rows, you
-will lose the values associated with the `SpatRaster` if there were any (or the
-link to a file if there was one). The same applies, in most cases, if you change
-the resolution directly (as this can affect the number of rows or columns).
-Values are not lost when changing the extent as this change adjusts the
-resolution but does not change the number of rows or columns.
-
-```{code-cell} python
-:tags: [raster-1c]
-r = pt.rast(ncols=10, nrows=10, xmin=0, xmax=10, ymin=0, ymax=10)
-r = pt.set_values(r, np.arange(1, pt.ncell(r) + 1, dtype=float))
-pt.has_values(r), pt.res(r), (pt.nrow(r), pt.ncol(r)), r.xmax()
-
 # change the maximum x coordinate of the extent (bounding box)
-# — resolution adjusts, nrow/ncol stay the same, values are kept
-r = pt.rast(extent=pt.ext(0, 5, 0, 10), nrows=pt.nrow(r), ncols=pt.ncol(r))
-r = pt.set_values(r, np.arange(1, pt.ncell(r) + 1, dtype=float))
-pt.has_values(r), pt.res(r), (pt.nrow(r), pt.ncol(r))
-
-# changing ncol loses values (rebuild geometry)
-e = pt.ext(r)
-r2 = pt.rast(ncols=6, nrows=pt.nrow(r), extent=e)
-pt.has_values(r2), pt.res(r2), (pt.nrow(r2), pt.ncol(r2)), r2.xmax()
+r.extent = spat.ext(-180, 0, -90, 90)
+r.has_values, r.res, r.xmax
 ```
 
-You can also create a `SpatRaster` from another object, including another
-`SpatRaster`, a list of rasters, or a filename.
+The function `spat.rast` also allows you to create a `SpatRaster` from another object,
+including another `SpatRaster` (the new object has the same geometry, but no values), a
+`SpatVector`, or a *numpy* array.
 
-It is more common, however, to create a `SpatRaster` object from a file.
-*tappa* can use raster files in several formats, including GeoTIFF, ESRI, ENVI,
-and ERDAS Imagine. Most formats supported for reading can also be written to.
+It is more common, however, to create a `SpatRaster` object from a file. The `spat`
+package can use raster files in several formats, via the GDAL library. Supported formats
+for reading include GeoTIFF, NetCDF, ESRI, ENVI, and ERDAS. Many formats supported for
+reading can also be used for writing.
 
 ```{code-cell} python
-:tags: [raster-2a]
-filename = DATA / "meuse.tif"
-r = pt.rast(str(filename))
-pt.sources(r), pt.has_values(r)
-pt.plot(r, main="SpatRaster from file", figsize=(5, 3.5));
+DATA = "../../data/"
+r = spat.rast(DATA + "meuse.tif")
+r
 ```
 
-Multi-layer objects can be created in memory (from `SpatRaster` objects) or from
-files.
-
 ```{code-cell} python
-:tags: [raster-2b]
-r1 = pt.rast(nrows=10, ncols=10)
-r2 = pt.rast(nrows=10, ncols=10)
-r3 = pt.rast(nrows=10, ncols=10)
-r1 = pt.set_values(r1, rng.uniform(0, 1, pt.ncell(r1)))
-r2 = pt.set_values(r2, rng.uniform(0, 1, pt.ncell(r2)))
-r3 = pt.set_values(r3, rng.uniform(0, 1, pt.ncell(r3)))
+r.has_values, r.in_memory
 ```
 
-Combine the three `SpatRaster` objects into a single object with three layers:
+```{code-cell} python
+r.plot(main="SpatRaster from file");
+```
+
+Multi-layer objects can be created in memory (from `SpatRaster` objects) or from files.
 
 ```{code-cell} python
-:tags: [raster-2bb]
-s = pt.rast([r1, r2, r3])
+# three SpatRaster objects with the same geometry and random cell values
+r0 = spat.rast(nrows=10, ncols=10)
+r1 = r0.set_values(rng.random(r0.ncell))
+r2 = r0.set_values(rng.random(r0.ncell))
+r3 = r0.set_values(rng.random(r0.ncell))
+```
+
+Combine the three `SpatRaster` objects into a single object with three layers.
+
+```{code-cell} python
+s = spat.rast([r1, r2, r3])
 s
-pt.nlyr(s)
 ```
 
-Create a multi-layer `SpatRaster` from file:
+```{code-cell} python
+s.nlyr
+```
+
+Create a multi-layer `SpatRaster` from a file
 
 ```{code-cell} python
-:tags: [raster-2bbb]
-b = pt.rast(str(DATA / "logo.tif"))
+b = spat.rast(DATA + "logo.tif")
 b
-pt.nlyr(b)
 ```
 
-Extract a layer (the second one):
+```{code-cell} python
+b.nlyr
+```
+
+Extract a layer (the second one), with its position or with its name
 
 ```{code-cell} python
-:tags: [raster-2bbbb]
-r = pt.subset(b, [1])
+r = b[[1]]
+r = b["green"]
+r
 ```

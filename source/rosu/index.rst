@@ -2,6 +2,7 @@ Geographic Information Analysis
 ===============================
 
 Python companion to *Geographic Information Analysis* by O'Sullivan and Unwin.
+The *R* version of these pages is `here <https://rspatial.org/rosu/index.html>`__.
 
 .. toctree::
    :maxdepth: 3

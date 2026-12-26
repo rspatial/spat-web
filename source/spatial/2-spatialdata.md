@@ -77,7 +77,7 @@ rectangles (referred to as cells, or in the context of satellite remote
 sensing as pixels) that all have one or more values (or missing values) for
 the variables of interest. A raster cell value should normally represent the
 average (or majority) value for the area it covers. However, in some cases the
-values are estimates for the centre of the cell (in essence becoming a regular
+values are estimates for the center of the cell (in essence becoming a regular
 set of points with an attribute).
 
 In contrast to vector data, in raster data the geometry is not explicitly
@@ -211,11 +211,12 @@ the blue polygon drawn on the map above might represent a state, and a next
 question might be which of the 10 stations fall within that polygon. And how
 about any other operation on spatial data, including reading from and writing
 to files? To facilitate such operations a number of *Python* packages have
-been developed that define new spatial data types specialised for these
+been developed that define new spatial data types specialized for these
 operations.
 
-In these tutorials we use [*tappa*](https://github.com/rspatial/tappa), the
-Python port of the *R* `terra` package. *tappa* re-uses the *terra* C++
-core, so it preserves *terra*'s API and computational model in Python and
-covers both vector (`SpatVector`) and raster (`SpatRaster`) data with one
-package.
+In these tutorials we use [*spat*](https://github.com/rspatial/spat). It has data
+types for both vector data (`SpatVector`) and raster data (`SpatRaster`). Another
+approach that you may come across is to use a combination of packages, notably
+[geopandas](https://geopandas.org/) for vector data, and
+[rasterio](https://rasterio.readthedocs.io/) and
+[xarray](https://xarray.dev/) for raster data.

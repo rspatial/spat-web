@@ -4,7 +4,7 @@ build/
 **/.ipynb_checkpoints/
 **/.jupyter_cache/
 
-# Executed notebook outputs the build script regenerates from _py/*.md.
+# Figures and other generated files
 **/figures/
 **/txt/
 

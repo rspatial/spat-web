@@ -17,15 +17,17 @@ Reading and writing spatial data is complicated by the fact that there are
 many different file formats. However, there are a few formats that are most
 common, and we discuss them here.
 
-The example data used below ships with this tutorial. We resolve their paths
-relative to the notebook's working directory:
+The example data used in these tutorials can be downloaded from the
+[github repository](https://github.com/rspatial/tappa-web/tree/main/data) of this
+website. Below, `DATA` is the folder that has these files. Change it to the
+folder where you store them. With your own files, just use the filename (and the
+path if the file is not in your working directory).
 
 ```{code-cell} python
 from pathlib import Path
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-DATA
+DATA = "../../data/"
 ```
 
 ## Vector files
@@ -42,18 +44,17 @@ It is easy to read and write such files.
 ### Reading
 
 ```{code-cell} python
-filename = DATA / "lux.shp"
-filename.name
+filename = DATA + "lux.shp"
 ```
 
-Now we use `pt.vect()` to read the file.
+Now that we have the filename, we can use `spat.vect` to read the file.
 
 ```{code-cell} python
-s = pt.vect(str(filename))
+s = spat.vect(filename)
 s
 ```
 
-`pt.vect()` returns `SpatVector` objects. It is important to recognise the
+`spat.vect()` returns `SpatVector` objects. It is important to recognize the
 difference between this type of *Python* object (`SpatVector`) and the file
 ("shapefile") that was used to create it. Thus, you should never say "I have
 a shapefile in Python", say "I have a `SpatVector` of polygons in Python"
@@ -62,16 +63,16 @@ one of many file formats for vector data.
 
 ### Writing
 
-You can write new files using `pt.write()`. Use ``overwrite=True`` to
-overwrite an existing file.
+You can write new files using the `write` method. You need to add argument
+`overwrite=True` if you want to overwrite an existing file.
 
 ```{code-cell} python
-out_path = "shp_test.shp"
-pt.write(s, out_path, overwrite=True)
+outfile = "shp_test.shp"
+s.write(outfile, overwrite=True)
 ```
 
 To remove the file again you can use `pathlib.Path.unlink()` (be careful!).
-Shapefiles consist of several sidecar files; remove them together:
+A shapefile consists of several files; we remove all of them:
 
 ```{code-cell} python
 for f in Path(".").glob("shp_test.*"):
@@ -80,25 +81,22 @@ for f in Path(".").glob("shp_test.*"):
 
 ## Raster files
 
-*tappa* can read and write several raster file formats.
+*spat* can read and write several raster file formats.
 
 ### Reading raster data
 
 ```{code-cell} python
-f = DATA / "logo.tif"
-f.name
-```
-
-```{code-cell} python
-r = pt.rast(str(f))
+f = DATA + "logo.tif"
+r = spat.rast(f)
 r
 ```
 
 Note that `r` is a `SpatRaster` of three layers ("bands"). We can subset it
-to get a single layer.
+to get a single layer. Here we get the second layer. Because *Python* starts
+counting at zero, that is layer 1.
 
 ```{code-cell} python
-r2 = pt.subset(r, [1])   # 0-based: layer 2
+r2 = r[[1]]
 r2
 ```
 
@@ -107,14 +105,14 @@ NetCDF, Imagine and ESRI Grid formats.
 
 ### Writing raster data
 
-Use `pt.write()` to write raster data. You must provide a `SpatRaster`
-and a filename. The file format will be guessed from the filename extension.
-If that does not work you can pass an explicit `filetype="GTiff"` argument.
-Note `overwrite=True` and see ``help(pt.write)`` for more arguments,
-such as `datatype="INT2S"` to set a specific data type.
+Use `write` to write raster data. You must provide a filename. The file format
+will be guessed from the filename extension. If that does not work you can
+provide an argument like `filetype="GTiff"`. Note the argument `overwrite=True`
+and see `help(spat.SpatRaster.write)` for more arguments, such as `datatype=` to
+set a specific data type (e.g., integer).
 
 ```{code-cell} python
-x = pt.write(r, "test_output.tif", overwrite=True)
+x = r.write("test_output.tif", overwrite=True)
 x
 ```
 

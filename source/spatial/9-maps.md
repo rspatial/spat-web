@@ -11,191 +11,175 @@ kernelspec:
 
 # Maps
 
-You can make a map with `pt.plot(x)` for either a `SpatRaster` or a
-`SpatVector`. The vector path picks the right painter from the geometry
-type (points, lines, polygons), sets a geographic aspect ratio, and accepts
-`y=` to colour features by an attribute. For overlays use `pt.points()`,
-`pt.lines()`, and `pt.polys()`.
+You can make a map with `x.plot()`, where `x` is a `SpatRaster` or a `SpatVector`.
+You can add additional spatial data or text with the methods `points`, `lines`,
+`polys`, and `text` of a `SpatVector`.
 
-```{admonition} TODO
-:class: warning
-
-Interactive zoom / select / click helpers (the R `terra` `zoom()`, `sel()`
-and `click()` functions) are not yet ported to *tappa*. For now, use
-*Matplotlib* event handlers inside a notebook.
-```
-
-```{code-cell} python
-from pathlib import Path
-import numpy as np
-import matplotlib.pyplot as plt
-import tappa as pt
-
-DATA = Path("../../data").resolve()
-```
+The maps are made with [Matplotlib](https://matplotlib.org/). `plot` returns the
+`Axes` that the map was drawn on. You can use that to add other data to the map
+(with argument `ax`), and you can use all the methods of `Axes` to change what the
+map looks like.
 
 ## SpatVector
 
-Example data:
+Example data.
 
 ```{code-cell} python
-:tags: [vect_1]
-p = pt.vect(str(DATA / "lux.shp"))
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import spat
+
+DATA = "../../data/"
+p = spat.vect(DATA + "lux.shp")
 ```
 
-If you plot a `SpatVector` without further arguments you get default
-fill / outline and no legend.
+If you plot a `SpatVector` without further arguments, you get light gray polygons
+with black borders, and no legend.
 
 ```{code-cell} python
-:tags: [maps_1]
-pt.plot(p, figsize=(5, 5));
+p.plot(figsize=(5, 5));
 ```
 
-To colour features by an attribute pass `y=`:
+To only show the borders, use `col="none"`.
 
 ```{code-cell} python
-:tags: [maps_2]
-pt.plot(p, y="NAME_2", col="hsv", figsize=(5, 5),
-        edgecolor="black", linewidth=0.3);
+p.plot(col="none", figsize=(5, 5));
 ```
 
-You can request maps for multiple variables by drawing two subplots and
-targeting each with `ax=`:
+If you want colors it is easiest to use an attribute. You can use the name of a
+*Matplotlib* [color map](https://matplotlib.org/stable/users/explain/colors/colormaps.html),
+or a list with a color for each unique value.
 
 ```{code-cell} python
-:tags: [maps_4a]
-fig, axes = plt.subplots(1, 2, figsize=(10, 5))
-pt.plot(p, y="NAME_1", col="hsv", ax=axes[0],
-        edgecolor="black", linewidth=0.3, main="NAME_1")
-pt.plot(p, y="NAME_2", col="hsv", ax=axes[1],
-        edgecolor="black", linewidth=0.3, main="NAME_2")
-fig.tight_layout();
+p.plot("NAME_2", col="rainbow");
 ```
 
-Below we make two maps "by hand", adjusting spacing, placing legends inside
-the map area, and using non-rotated y-axis tick labels:
+With a numerical attribute the values are put in intervals.
 
 ```{code-cell} python
-:tags: [maps_4b]
-fig, axes = plt.subplots(1, 2, figsize=(10, 5))
+p.plot("POP");
+```
+
+You can make maps for multiple variables by creating a figure with multiple axes,
+and selecting one of these for each map with argument `ax`.
+
+```{code-cell} python
+fig, axes = plt.subplots(1, 2, figsize=(10, 5), layout="constrained")
+p.plot("NAME_1", col="rainbow", ax=axes[0])
+p.plot("NAME_2", col="rainbow", ax=axes[1]);
+```
+
+Below we also make two maps, but we do more "by hand". We do not draw the default
+legend, axis labels, and title; and we put the legends inside the map area. The
+colored patches for the legend are created with *Matplotlib*.
+
+```{code-cell} python
+from matplotlib.patches import Patch
+
+fig, axes = plt.subplots(1, 2, figsize=(10, 5), layout="constrained")
 for ax, field, title in zip(axes, ["NAME_1", "NAME_2"], ["District", "Canton"]):
-    pt.plot(p, y=field, col="hsv", ax=ax,
-            edgecolor="black", linewidth=0.3, main="")
-    ax.set_title(title)
-    ax.tick_params(axis="y", labelrotation=0)
-    leg = ax.legend(loc="upper right", fontsize=8, frameon=True)
-    leg.set_title(field)
-fig.subplots_adjust(wspace=0.15);
+    names = sorted(set(p[field]))
+    cols = [plt.cm.rainbow(i / len(names)) for i in range(len(names))]
+    ax.set_xlim(5.7, 6.95)
+    for name, col in zip(names, cols):
+        p[p[field] == name].polys(col=col, ax=ax)
+    ax.set_aspect(1 / np.cos(np.radians(49.8)))
+    ax.set_xticks([5.8, 6.2, 6.6])
+    ax.set_yticks([49.5, 50])
+    ax.legend(handles=[Patch(color=c, label=n) for n, c in zip(names, cols)],
+              title=title, loc="upper right", fontsize="small")
 ```
 
-More customisation: choose which axes to draw, add a title to the legend, and
-put a box around it.
+We can combine multiple `SpatVector`s using `lines` and `points` to draw on top of
+what we plotted first.
 
 ```{code-cell} python
-:tags: [maps_5]
-fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-for ax, field, title in zip(axes, ["NAME_1", "NAME_2"], ["District", "Canton"]):
-    pt.plot(p, y=field, col="hsv", ax=ax, axes=False, legend=False,
-            edgecolor="black", linewidth=0.3, main="")
-    ax.set_xticks([5, 7])
-    ax.set_yticks([49, 51])
-    ax.tick_params(axis="y", labelrotation=0)
-    leg = ax.legend(loc="upper right", fontsize=7, title=title, frameon=True)
-fig.subplots_adjust(wspace=0.1);
-```
-
-We can combine multiple `SpatVector` layers — *Matplotlib* draws in z-order:
-
-```{code-cell} python
-:tags: [maps_6]
-d = pt.aggregate(p, by="NAME_1")
-ax = pt.plot(p, col="lightblue", edgecolor="red",
-             linewidth=2, linestyle=":", figsize=(5, 5), legend=False)
-pt.polys(d, ax=ax, edgecolor="black", facecolor="none", linewidth=5)
-pt.polys(d, ax=ax, edgecolor="white", facecolor="none", linewidth=1)
-pt.text(p, "NAME_2", ax=ax, cex=0.6, halo=True);
+d = p.aggregate("NAME_1")
+ax = p.plot(col="lightblue", lty="--", border="red", lwd=2, figsize=(6, 6))
+d.lines(ax=ax, lwd=5, col="black")
+d.lines(ax=ax, lwd=1, col="white")
+p.text("NAME_2", ax=ax, cex=0.8, halo=True);
 ```
 
 ## SpatRaster
 
-Example data:
+Example data.
 
 ```{code-cell} python
-:tags: [maps_10]
-f = DATA / "elev.tif"
-r = pt.rast(str(f))
+r = spat.rast(DATA + "elev.tif")
 ```
 
-The default display of a single-layer `SpatRaster` always shows a colour
-bar.
+The default display of a single layer `SpatRaster` depends on the data type, but
+there will always be a legend.
 
 ```{code-cell} python
-:tags: [maps_11]
-pt.plot(r, figsize=(5, 4));
+r.plot();
 ```
 
-After plotting a `SpatRaster` you can add vector spatial data (points,
-lines, polygons) by drawing on the same `Axes`:
+After plotting a `SpatRaster` you can add vector type spatial data (points, lines,
+polygons).
 
 ```{code-cell} python
-:tags: [maps_12]
-ax = pt.plot(r, figsize=(5, 4))
-pt.polys(p, ax=ax, edgecolor="black", facecolor="none", linewidth=2)
-
-np.random.seed(12)
-v = pt.spat_sample(r, 20, method="random", na_rm=True, asPoints=True)
-pt.points(v, ax=ax, col="red", cex=2);
+ax = r.plot()
+p.lines(ax=ax, col="black", lwd=2)
+xy = r.spat_sample(20, "random", na_rm=True, as_points=True)
+xy.points(ax=ax, col="red", cex=2);
 ```
 
-Or use a different legend type:
+Or use a different legend type.
 
 ```{code-cell} python
-:tags: [maps_13]
-pt.plot(r, type="interval", figsize=(5, 4));
+r.plot(type="interval");
 ```
 
-If there are only a few values, the default is to show "classes":
+If there are only a few values, the default is to show "classes".
 
 ```{code-cell} python
-:tags: [maps_14]
-rr = pt.round_(r / 100)
-pt.plot(rr, figsize=(5, 4));
+rr = (r / 100).round()
+rr.plot();
 ```
 
 If the raster is categorical you get the category labels in the legend.
 
-Make a categorical (factor) raster:
+Make a categorical raster.
 
 ```{code-cell} python
-:tags: [maps_15]
-import pandas as pd
-
-x = pt.classify(r, np.array([140, 300, 400, 550]))
-levels_df = pd.DataFrame({"id": [0, 1, 2],
-                          "elevation": ["low", "intermediate", "high"]})
-x = pt.set_levels(x, levels_df)
-print("is factor:", pt.is_factor(x))
-print(x)
-
-pt.plot(x, col=["green", "blue", "lightgray"], figsize=(8, 4));
+x = r.classify([140, 300, 400, 550])
+x = x.set_levels(pd.DataFrame({"id": [0, 1, 2],
+                               "elevation": ["low", "intermediate", "high"]}))
+x.is_factor
 ```
-
-When `pt.plot()` is used with a multi-layer object, all layers are plotted
-(up to 16 by default), unless the layers desired are indicated with an
-additional argument:
 
 ```{code-cell} python
-:tags: [maps_16]
-b = pt.rast([r, pt.sqrt(r)])
-b = pt.set_names(b, ["elevation", "sqrt(elevation)"])
-pt.plot(b, figsize=(8, 5));
+x
 ```
 
-It often makes sense to combine three layers into a single image by
-assigning each one to a colour channel (red, green and blue). Most
-multispectral satellite sensors record more than three bands and the
-choice of which bands to map to which channel determines what features
-stand out in the image.
+```{code-cell} python
+x.plot(col=["green", "blue", "lightgray"]);
+```
+
+When `plot` is used with a multi-layer object, all layers are plotted (up to 16),
+unless the layers desired are indicated with an additional argument. The object used
+below is an exception because it has layers that are known to represent the red,
+green, and blue channels of an image. To see the individual layers you need to ask
+for them, with argument `type`.
+
+```{code-cell} python
+b = spat.rast(DATA + "logo.tif")
+b.plot(type="continuous", figsize=(9, 7));
+```
+
+In this case, it makes sense to combine the three layers into a single image, by
+assigning individual layers to one of the three color channels (red, green and
+blue). That is also what you get with `b.plot()`.
+
+```{code-cell} python
+b.plot_rgb(0, 1, 2);
+```
+
+Satellite images often have more than three layers ("bands"). In that case you need to
+choose which bands to use for the color channels.
 
 `sent2_L2A_2024-08-24.tif` is a low-resolution Sentinel-2 L2A composite
 over Luxembourg taken on 2024-08-24. It contains four bands: blue (B02),
@@ -203,11 +187,11 @@ green (B03), red (B04) and near-infrared (B08).
 
 ```{code-cell} python
 :tags: [maps_20]
-s2 = pt.rast(str(DATA / "sent2_L2A_2024-08-24.tif"))
+s2 = spat.rast(DATA + "sent2_L2A_2024-08-24.tif")
 print(s2)
 ```
 
-A *true colour* (or "natural colour") composite maps the visible-light
+A *true color* (or "natural color") composite maps the visible-light
 bands to the corresponding screen channels: B04 → red, B03 → green,
 B02 → blue. Sentinel-2 surface reflectance is stored as integers scaled
 by 10 000, but a 2–98% linear stretch removes the need to know the
@@ -215,44 +199,36 @@ exact scale.
 
 ```{code-cell} python
 :tags: [maps_21]
-pt.plot_rgb(s2, red=2, green=1, blue=0, stretch="lin", figsize=(6, 5));
+s2.plot_rgb(red=2, green=1, blue=0, stretch="lin", figsize=(6, 5));
 ```
 
-A *false colour* composite shifts the near-infrared band into the red
+A *false color* composite shifts the near-infrared band into the red
 channel (B08 → red, B04 → green, B03 → blue). Healthy vegetation
 reflects strongly in NIR and so appears bright red, which makes
 agriculture, forests and water bodies very easy to tell apart.
 
 ```{code-cell} python
 :tags: [maps_22]
-pt.plot_rgb(s2, red=3, green=2, blue=1, stretch="lin", figsize=(6, 5));
+s2.plot_rgb(red=3, green=2, blue=1, stretch="lin", figsize=(6, 5));
 ```
 
-You can also use a number of other plotting functions with `SpatRaster`s,
-including histograms (`matplotlib.pyplot.hist(pt.values(r).ravel())`) and
-contour plots (`matplotlib.pyplot.contour`).
+You can also use a number of other plotting methods with a `SpatRaster`, including
+`hist`, `persp`, `contour`, `boxplot`, and `density`.
+
+```{code-cell} python
+fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
+r.hist(ax=axes[0])
+r.contour(ax=axes[1]);
+```
 
 ## Basemaps
 
-The R tutorial uses `maptiles::get_tiles()`. In Python you can add a web-tile
-basemap with the *contextily* package (internet access required during the
-notebook build):
+You can get many different basemaps with the
+[contextily](https://contextily.readthedocs.io/) package.
 
 ```{code-cell} python
-:tags: [maps_basemap]
-try:
-    import contextily as cx
-except ImportError:
-    print("Install contextily to run this cell: pip install contextily")
-else:
-    ax = pt.plot(p, figsize=(6, 6), legend=False)
-    cx.add_basemap(ax, crs=pt.crs(p), source=cx.providers.OpenStreetMap.Mapnik)
-    pt.polys(p, ax=ax, facecolor="none", edgecolor="blue", linewidth=2);
-```
+import contextily as cx
 
-```{admonition} Note
-:class: note
-
-A native `tappa` tile fetcher (e.g. `pt.maptiles()`) is not implemented yet.
-For production maps, *contextily* or *folium* are the usual Python choices.
+ax = p.plot(col="none", border="blue", lwd=3, figsize=(6, 6))
+cx.add_basemap(ax, crs=p.crs, source=cx.providers.OpenStreetMap.Mapnik);
 ```

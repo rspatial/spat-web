@@ -3,8 +3,7 @@ Remote sensing image analysis
 
 Aniruddha Ghosh and Robert J. Hijmans
 
-This is the *Python* / *tappa* port of the
-`Remote sensing <https://rspatial.org/rs/>`__ section of *rspatial.org*.
+The *R* version of these pages is `here <https://rspatial.org/rs/index.html>`__.
 
 .. toctree::
    :maxdepth: 3

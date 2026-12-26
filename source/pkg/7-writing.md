@@ -13,23 +13,45 @@ kernelspec:
 
 ## File format
 
-*tappa* can read and write most raster and vector file formats via the GDAL
-library. Use `pt.write()` to write a `SpatRaster` or `SpatVector` to disk.
+`spat` can read and write most file formats, via the GDAL library. Use the `write` method to
+write a `SpatRaster` or a `SpatVector` to a file.
 
 ```{code-cell} python
+import spat
+
+DATA = "../../data/"
+r = spat.rast(DATA + "logo.tif")
+x = r.write("test.tif", overwrite=True)
+x
+```
+
+For a `SpatRaster`, `write` returns a new `SpatRaster` that refers to the new file. You can use
+additional arguments to set the data type, and to set options that are specific to the file
+format.
+
+```{code-cell} python
+x = r.write("test.tif", overwrite=True, datatype="INT1U", gdal=["COMPRESS=DEFLATE"])
+x.datatype
+```
+
+```{code-cell} python
+v = spat.vect(DATA + "lux.shp")
+v.write("test.gpkg", overwrite=True)
+```
+
+To see which file formats are available, use `spat.gdal_drivers()`.
+
+```{code-cell} python
+d = spat.gdal_drivers()
+d.head()
+```
+
+To write netCDF files, use `write_cdf`. That requires the `netCDF4` package.
+
+```{code-cell} python
+:tags: [remove-cell]
 from pathlib import Path
-import tappa as pt
-
-DATA = Path("../../data").resolve()
-r = pt.rast(str(DATA / "logo.tif"))
-out = DATA / "pkg_logo_copy.tif"
-pt.write(r, str(out), overwrite=True)
-pt.rast(str(out))
+del x
+for f in Path(".").glob("test.*"):
+    f.unlink()
 ```
-
-```{code-cell} python
-out.unlink(missing_ok=True)
-```
-
-For NetCDF files, use `pt.write_cdf()` when that function is available for your
-build; otherwise export through GDAL with an appropriate driver name.

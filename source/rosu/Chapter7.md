@@ -11,218 +11,360 @@ kernelspec:
 
 # Spatial autocorrelation
 
-This page accompanies Chapter 7 in
-[O'Sullivan and Unwin (2010)](https://www.wiley.com/en-us/Geographic+Information+Analysis%2C+2nd+Edition-p-9780470288573).
+## Introduction
 
-```{code-cell} python
-from pathlib import Path
-
-import numpy as np
-import matplotlib.pyplot as plt
-import pandas as pd
-import tappa as pt
-
-DATA = Path("../../data").resolve()
-ROSU = DATA / "rosu"
-DATA, ROSU
-```
+This handout accompanies Chapter 7 in [O'Sullivan and Unwin (2010)](https://www.wiley.com/en-us/Geographic+Information+Analysis%2C+2nd+Edition-p-9780470288573).
 
 ## The area of a polygon
 
-Create a polygon like Figure 7.2 and compute area "by hand" first.
+Create a polygon like in Figure 7.2 (page 192).
 
 ```{code-cell} python
-xy = np.array([
-    [1.7, 4.9],
-    [2.6, 7.0],
-    [5.6, 7.6],
-    [8.1, 6.1],
-    [7.2, 2.7],
-    [3.3, 2.7],
-], dtype=float)
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import spat
 
-g = np.column_stack([
-    np.ones(xy.shape[0], dtype=int),  # id
-    np.ones(xy.shape[0], dtype=int),  # part
-    xy[:, 0], xy[:, 1]
+# from A to G, where G is the same as A
+pol = np.array([
+    [1.7, 4.9], [2.6, 7.0], [5.6, 7.6], [8.1, 6.1],
+    [7.2, 2.7], [3.3, 2.7], [1.7, 4.9]
 ])
-sppol = pt.vect(g, type="polygons", crs="+proj=utm +zone=1")
-sppol
+
+def polygon(xy):
+    # columns for the ID of the geometry, and of its part
+    ids = np.zeros((len(xy), 2))
+    return spat.vect(np.column_stack([ids, xy]), type="polygons")
+
+sppol = polygon(pol)
 ```
+
+For illustration purposes, we create the "negative area" polygon as well.
+```{code-cell} python
+negpol = np.vstack([pol[[0, 5, 4, 3]], [[8.1, 0], [1.7, 0]]])
+spneg = polygon(negpol)
+```
+
+Now plot.
+```{code-cell} python
+ax = sppol.plot(col="lightgray", lwd=2, axes=False, label='"positive" area')
+spneg.polys(ax=ax, col="lightblue", hatch="//", label='"negative" area')
+ax.vlines(pol[:, 0], 0, pol[:, 1], color="black", lw=0.75)
+for name, (x, y) in zip("ABCDEF", pol):
+    ax.text(x, y + 0.2, name, color="red", fontsize=12)
+ax.set(xlim=(0, 10), ylim=(0, 10), xlabel="x axis", ylabel="y axis")
+ax.legend(loc="upper right");
+```
+
+Compute the area.
+```{code-cell} python
+x = np.diff(pol[:, 0])
+y = (pol[1:, 1] + pol[:-1, 1]) / 2
+(x * y).sum()
+```
+
+Or simply use an existing method. To make sure that the coordinates are not interpreted as longitude/latitude I assign an arbitrary planar coordinate reference system. By default, `expanse` transforms planar coordinates to longitude/latitude to get a more precise result (because planar coordinate reference systems distort area). Here we do not want that, so we use `transform=False`.
 
 ```{code-cell} python
-p = np.vstack([xy, xy[0]])
-x = p[1:, 0] - p[:-1, 0]
-y = (p[1:, 1] + p[:-1, 1]) / 2
-manual_area = np.sum(x * y)
-manual_area
+sppol.crs = "+proj=utm +zone=1"
+sppol.expanse(transform=False)
 ```
 
-And now with `pt.expanse()`.
+## Contact numbers
+
+"Contact numbers" for the lower 48 states.
 
 ```{code-cell} python
-pt.expanse(sppol)
+DATA = "../../data/"
+usa = spat.vect(DATA + "rosu/usa_48.gpkg")
+usa
 ```
 
-```{admonition} Note
-:class: note
-
-The original *R* handout includes a "contact numbers" section for the lower 48
-USA states. We skip it here because reproducing that workflow with historical
-state boundaries is slow and the original GADM export used in that example is no
-longer straightforward to reproduce. OSU Table 7.1 also appears to use a
-different data vintage. You can try `pt.relate()` on your own polygon data to
-recreate that exercise.
-```
-
-## Spatial structure (Auckland TB data)
+To find adjacent polygons, we can use the `relate` method.
 
 ```{code-cell} python
-pols = pt.vect(str(ROSU / "auctb.gpkg"))
-pols
+wus = usa.relate(usa, relation="touches")
+wus = pd.DataFrame(wus, index=usa["NAME_1"], columns=usa["NAME_1"])
+wus.iloc[0:5, 0:5]
 ```
 
-```{code-cell} python
-tb = pols["TB"].astype(float)
-bins = np.arange(0, 451, 50)
-cats = pd.cut(tb, bins=bins, include_lowest=True, right=False)
-codes = cats.codes
-palette = plt.cm.Greys(np.linspace(0.2, 0.9, len(cats.categories)))
-cols = [palette[i] if i >= 0 else (0.8, 0.8, 0.8, 1.0) for i in codes]
+Compute the number of neighbors for each state.
 
-fig, ax = plt.subplots(figsize=(7, 6))
-pt.plot(pols, ax=ax, col=cols, border="white", legend=False)
-ax.set_title("Estimated TB incidence in Auckland census areas")
+```{code-cell} python
+i = wus.sum(axis=1)
+100 * i.value_counts(normalize=True).sort_index().round(3)
 ```
 
-Build several neighbour definitions with `pt.adjacent()`, `pt.nearby()`,
-`pt.delaunay()`, and `pt.centroids()`.
+Apparently, I am using a different data set than OSU (compare the above with table 7.1).
+
+## Spatial structure
+
+Read the Auckland data.
 
 ```{code-cell} python
-v = pt.centroids(pols)
-xyc = pt.crds(v)
-
-wr = pt.adjacent(pols, type="rook", pairs=True, symmetrical=True)
-wq = pt.adjacent(pols, type="queen", pairs=True, symmetrical=True)
-wd1 = pt.nearby(v, distance=1000, pairs=True)
-wd25 = pt.nearby(v, distance=2500, pairs=True)
-k3 = pt.nearby(v, k=3, pairs=True)
-k6 = pt.nearby(v, k=6, pairs=True)
-d = pt.delaunay(v)
+pols = spat.vect(DATA + "rosu/auctb.gpkg")
 ```
 
+The tuberculosis data used here were estimated from figure 7.7. Compare:
+
 ```{code-cell} python
-def draw_pairs(ax, pairs, title):
-    pt.plot(pols, ax=ax, col="lightgray", border="white", legend=False)
-    for a, b in pairs:
-        ax.plot([xyc[a, 0], xyc[b, 0]], [xyc[a, 1], xyc[b, 1]],
-                color="red", lw=1.5)
-    pt.points(v, ax=ax, col="black", s=8)
+cuts = pd.Series(pd.cut(pols["TB"], range(0, 451, 50)))
+x = pols.subset(cols="TB")
+x["class"] = cuts.astype(str).to_numpy()
+x = x[np.argsort(pols["TB"])]
+x.plot("class", col="Greys", figsize=(8, 6));
+```
+
+Find "rook" connected areas.
+
+```{code-cell} python
+wr = pols.adjacent("rook", symmetrical=True)
+wr[0:6]
+```
+
+Plot the links between the polygons.
+
+```{code-cell} python
+xy = pols.centroids().crds()
+
+def links(nb, ax, title=""):
+    for i, j in nb:
+        ax.plot(xy[[i, j], 0], xy[[i, j], 1], color="red", lw=1)
+    ax.plot(xy[:, 0], xy[:, 1], "o", color="black", ms=2)
     ax.set_title(title)
-    ax.set_xticks([]); ax.set_yticks([])
 
+ax = pols.plot(border="blue", figsize=(7, 6))
+links(wr, ax)
+```
 
-fig, axes = plt.subplots(4, 2, figsize=(11, 14))
-draw_pairs(axes[0, 0], wr, "Rook adjacency")
-draw_pairs(axes[0, 1], wq, "Queen adjacency")
-draw_pairs(axes[1, 0], wd1, "Distance <= 1000 m")
-draw_pairs(axes[1, 1], wd25, "Distance <= 2500 m")
-draw_pairs(axes[2, 0], k3, "k nearest (k=3)")
-draw_pairs(axes[2, 1], k6, "k nearest (k=6)")
+Now let's recreate Figure 7.6 (page 202).
 
-pt.plot(pols, ax=axes[3, 0], col="lightgray", border="white", legend=False)
-pt.lines(d, ax=axes[3, 0], col="red", lwd=1.5)
-axes[3, 0].set_title("Delaunay triangulation")
-axes[3, 0].set_xticks([]); axes[3, 0].set_yticks([])
+We already have the first one (Rook's case adjacency, plotted above). Queen's case adjacency:
 
-axes[3, 1].axis("off")
-fig.tight_layout();
+```{code-cell} python
+wq = pols.adjacent("queen", symmetrical=True)
+```
+
+Distance based:
+```{code-cell} python
+wd1 = pols.nearby(distance=1000)
+wd25 = pols.nearby(distance=2500)
+```
+
+Nearest neighbors. In this case `nearby` returns a matrix with a row for each polygon, and a column for each of the *k* neighbors.
+```{code-cell} python
+k3 = pols.nearby(k=3)
+k6 = pols.nearby(k=6)
+k3[0:6]
+```
+
+To be able to plot these, we transform them to a two-column matrix with pairs (from, to), like the ones we created above.
+```{code-cell} python
+def pairs(k):
+    n = k.shape[1] - 1
+    return np.column_stack([np.repeat(k[:, 0], n), k[:, 1:].ravel()])
+
+k3 = pairs(k3)
+k6 = pairs(k6)
+k3[0:6]
+```
+
+Delaunay:
+```{code-cell} python
+d = pols.centroids().delaunay()
+```
+
+Lag-two Rook. These are the neighbors of the neighbors, not including the (lag-one) neighbors and the polygon itself.
+```{code-cell} python
+wrs = pols.adjacent("rook", symmetrical=False)
+wr2 = []
+for i in range(len(pols)):
+    lag1 = wrs[wrs[:, 0] == i, 1]
+    lag2 = np.unique(wrs[np.isin(wrs[:, 0], lag1), 1])
+    lag2 = lag2[~np.isin(lag2, [i, *lag1])]
+    wr2 += [(i, j) for j in lag2]
+```
+
+And now we plot them all.
+
+```{code-cell} python
+nbs = [wr, wq, wd1, wd25, k3, k6, [], wr2]
+titles = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii"]
+
+fig, axes = plt.subplots(4, 2, figsize=(9, 14), layout="constrained")
+for nb, title, ax in zip(nbs, titles, axes.flat):
+    pols.plot(border="white", axes=False, ax=ax)
+    links(nb, ax, title)
+d.lines(ax=axes[3, 0], col="red", lwd=1);
 ```
 
 ## Moran's *I*
 
-Compute Moran's *I* "by hand", following OSU Eq. 7.7.
+Below I compute Moran's index according to formula 7.7 on page 205 of OSU.
 
-\[
-I = \frac{n}{\sum_{i=1}^{n}(y_i - \bar{y})^2}
-    \frac{\sum_{i=1}^{n}\sum_{j=1}^{n} w_{ij}(y_i-\bar{y})(y_j-\bar{y})}
-         {\sum_{i=1}^{n}\sum_{j=1}^{n} w_{ij}}
-\]
+$$
+I = \frac{n}{\sum_{i=1}^n (y_i - \bar{y})^2} \frac{\sum_{i=1}^n \sum_{j=1}^n w_{ij}(y_i - \bar{y})(y_j - \bar{y})}{\sum_{i=1}^n \sum_{j=1}^n w_{ij}}
+$$
+
+The number of observations:
+```{code-cell} python
+n = len(pols)
+```
+
+Values `y` and `ybar` (the mean of `y`).
 
 ```{code-cell} python
-y = pols["TB"].astype(float)
-n = y.size
+y = pols["TB"]
 ybar = y.mean()
+```
+
+Now we need
+
+$$
+(y_i - \bar{y})(y_j - \bar{y})
+$$
+
+That is, `(yi-ybar)(yj-ybar)` for all pairs.
+I show two methods to compute that.
+
+Method 1:
+```{code-cell} python
 dy = y - ybar
+yiyj = [i * j for i in dy for j in dy]
+pm = np.reshape(yiyj, (n, n))
+```
 
+Method 2:
+```{code-cell} python
 pm = np.outer(dy, dy)
-wm = pt.adjacent(pols, type="rook", pairs=False).astype(int)
-pmw = pm * wm
+```
 
+Make a matrix of the multiplied pairs
+
+```{code-cell} python
+pm[0:6, 0:9].round()
+```
+
+And multiply this matrix with the weights to set to zero the value for the pairs that are not adjacent.
+
+```{code-cell} python
+wm = pols.adjacent("rook", pairs=False)
+wm[0:9, 0:11]
+```
+
+```{code-cell} python
+pmw = pm * wm
+pmw[0:9, 0:11].round()
+```
+
+We sum the values, to get this bit of Moran's *I*:
+
+$$
+\sum_{i=1}^n \sum_{j=1}^n w_{ij}(y_i - \bar{y})(y_j - \bar{y})
+$$
+
+```{code-cell} python
 spmw = pmw.sum()
+spmw
+```
+
+The next step is to divide this value by the sum of weights. That is easy.
+```{code-cell} python
 smw = wm.sum()
-vr = n / np.sum(dy ** 2)
-MI = vr * (spmw / smw)
+sw = spmw / smw
+```
+
+And compute the inverse variance of y
+```{code-cell} python
+vr = n / (dy**2).sum()
+```
+
+The final step to compute Moran's *I*
+```{code-cell} python
+MI = vr * sw
 MI
 ```
 
-Now compute Moran's *I* with `pt.autocor()` using a numeric vector and the
-weights matrix.
+After doing this 'by hand', now let's use the `esda` package to compute Moran's *I*.
 
 ```{code-cell} python
-pt.autocor(y, wm, method="moran")
+from esda.moran import Moran
+from libpysal.weights import W
+
+w = W({i: wrs[wrs[:, 0] == i, 1].tolist() for i in range(n)}, silence_warnings=True)
+mi = Moran(y, w, transformation="B", permutations=0)
+mi.I
 ```
 
-Expected value under spatial randomness:
+This is how you can (theoretically) estimate the expected value of Moran's *I*. That is, the value you would get in the absence of spatial autocorrelation. Note that it is not zero for small values of *n*.
 
 ```{code-cell} python
 EI = -1 / (n - 1)
 EI
 ```
 
-### Monte Carlo significance
+So is the value we found significant, in the sense that it is not a value you would expect to find by random chance? Significance can be tested analytically (see `mi.p_norm`) but it is much better to use Monte Carlo simulation. We test the (one-sided) probability of getting a value as high as the observed *I*. `Moran` can do that for us (with the argument `permutations`), but here we show how it works.
 
 ```{code-cell} python
-rng = np.random.default_rng(7)
-nsim = 999
-I_obs = float(pt.autocor(y, wm, method="moran"))
-mc = np.array([pt.autocor(rng.permutation(y), wm, method="moran")
-               for _ in range(nsim)])
-p_hi = (mc >= I_obs).sum() / (nsim + 1)
-I_obs, p_hi
+nsim = 99
+rng = np.random.default_rng(0)
+mc = np.array([
+    Moran(rng.permutation(y), w, transformation="B", permutations=0).I for i in range(nsim)
+])
+
+P = 1 - (mi.I > mc).sum() / (nsim + 1)
+P
 ```
+
+__Question 1__: *How do you interpret these results (the significance tests)?*
+
+__Question 2__: *What would be a good value for* `nsim`*?*
+
+__Question 3__: *Show a figure similar to Figure 7.9 in OSU.*
+
+To make a Moran scatter plot we first get the neighbouring values for each value.
+```{code-cell} python
+ms = pd.DataFrame({
+    "id": np.repeat(range(n), n),
+    "y": np.repeat(y, n),
+    "value": (wm * y).ravel()
+})
+```
+
+Remove the zeros
 
 ```{code-cell} python
-fig, ax = plt.subplots(figsize=(6, 4))
-ax.hist(mc, bins=24, edgecolor="black")
-ax.axvline(I_obs, color="red", lw=2, label=f"Observed I = {I_obs:.3f}")
-ax.set_xlabel("Simulated Moran's I")
-ax.set_ylabel("Frequency")
-ax.legend();
+ms = ms[ms["value"] > 0]
 ```
 
-### Moran scatter plot
-
+And compute the average neighbour value
 ```{code-cell} python
-neigh_sum = wm @ y
-neigh_n = wm.sum(axis=1)
-lagged_y = neigh_sum / neigh_n
-
-slope, intercept = np.polyfit(y, lagged_y, 1)
-xx = np.linspace(y.min(), y.max(), 100)
-
-fig, ax = plt.subplots(figsize=(6, 5))
-ax.scatter(y, lagged_y, color="red", s=60)
-ax.plot(xx, slope * xx + intercept, color="blue", lw=2)
-ax.axhline(lagged_y.mean(), ls="--", color="black")
-ax.axvline(ybar, ls="--", color="black")
-ax.set_xlabel("y (TB)")
-ax.set_ylabel("spatially lagged y")
-ax.set_title("Moran scatter plot");
+ams = ms.groupby("id").mean()
+ams.columns = ["y", "spatially lagged y"]
+ams.head()
 ```
 
-The slope of the fitted line is close to Moran's *I*:
+Finally, the plot.
+```{code-cell} python
+x, lagged = ams["y"], ams["spatially lagged y"]
+slope, intercept = np.polyfit(x, lagged, 1)
+
+plt.plot(x, lagged, "o", mfc="none", color="black")
+plt.axline((0, intercept), slope=slope, color="black", lw=2)
+plt.axhline(lagged.mean(), color="black", ls="--")
+plt.axvline(ybar, color="black", ls="--")
+plt.xlabel("y")
+plt.ylabel("spatially lagged y");
+```
+
+Note that the slope of the regression line:
 
 ```{code-cell} python
 slope
 ```
+
+is similar to Moran's *I*.
+
+See `esda.moran.plot_moran` for a more direct approach to accomplish the same thing (but hopefully the above makes it clearer how this is actually computed).
+
+__Question 4__: *Compute Geary's C for these data.*

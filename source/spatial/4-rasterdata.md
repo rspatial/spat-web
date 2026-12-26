@@ -13,7 +13,7 @@ kernelspec:
 
 ## Introduction
 
-The *tappa* package has functions for creating, reading, manipulating and
+The *spat* package has functions for creating, reading, manipulating and
 writing raster data. The package provides, among other things, general raster
 data manipulation functions that can easily be used to develop more specific
 functions. For example, there are functions to read a chunk of raster values
@@ -31,13 +31,13 @@ information about the file in which the raster cell values are stored. Or, if
 there is no such file, a `SpatRaster` can hold the cell values in memory.
 
 Here we create a `SpatRaster` from scratch. Note that in most cases where real
-data is analysed, these objects are created from a file.
+data is analyzed, these objects are created from a file.
 
 ```{code-cell} python
 import numpy as np
-import tappa as pt
+import spat
 
-r = pt.rast(ncols=10, nrows=10, xmin=-150, xmax=-80, ymin=20, ymax=60)
+r = spat.rast(ncols=10, nrows=10, xmin=-150, xmax=-80, ymin=20, ymax=60)
 r
 ```
 
@@ -48,7 +48,7 @@ numbers with a length that is equal to the number of raster cells.
 
 ```{code-cell} python
 rng = np.random.default_rng(0)
-r = pt.set_values(r, rng.uniform(0, 1, pt.ncell(r)))
+r = r.set_values(rng.uniform(0, 1, r.ncell))
 r
 ```
 
@@ -56,48 +56,43 @@ You could also assign cell numbers (in this case overwriting the previous
 values):
 
 ```{code-cell} python
-r = pt.set_values(r, np.arange(1, pt.ncell(r) + 1, dtype=float))
+r = r.set_values(range(r.ncell))
 r
 ```
+
+Note that `set_values` returns a new `SpatRaster`. It does not change `r` itself.
+That is how it works for all methods in *spat*, and that is why we use
+`r = r.set_values()`.
 
 We can plot this object.
 
 ```{code-cell} python
 :tags: [plot4-1]
-import matplotlib.pyplot as plt
-
-ax = pt.plot(r, figsize=(5, 4))
+ax = r.plot(figsize=(5, 4))
 
 # add polygon and points
 lon = np.array([-116.8, -114.2, -112.9, -111.9, -114.2, -115.4, -117.7])
 lat = np.array([41.3, 42.9, 42.4, 39.8, 37.6, 38.3, 37.6])
-n = lon.size
-geom_arr = np.column_stack([
-    np.ones(n, dtype=int),  # id
-    np.ones(n, dtype=int),  # part
-    lon, lat,
-])
-pts = pt.vect(np.column_stack([lon, lat]),
-              crs="+proj=longlat +datum=WGS84")
-pols = pt.vect(geom_arr, type="polygons",
-               crs="+proj=longlat +datum=WGS84")
+idpart = np.zeros(len(lon))
+pts = spat.vect(np.column_stack([lon, lat]), crs="+proj=longlat +datum=WGS84")
+pols = spat.vect(np.column_stack([idpart, idpart, lon, lat]), type="polygons",
+                 crs="+proj=longlat +datum=WGS84")
 
-pt.points(pts,  ax=ax, col="red",  cex=2)
-pt.polys(pols, ax=ax, border="blue", lwd=2);
+pts.points(ax=ax, col="red", cex=2)
+pols.lines(ax=ax, col="blue", lwd=2);
 ```
 
-You can create a multi-layer object using `pt.rast()` with a list of
-`SpatRaster` objects, or with the C++ ``c`` method which is exposed in *tappa*
-as `SpatRaster.c(...)` (the constructor `pt.rast([r1, r2, r3])` does the same):
+You can create a multi-layer object by using `spat.rast` with a list of
+`SpatRaster` objects.
 
 ```{code-cell} python
 :tags: [plot4-2]
 r2 = r * r
-r3 = pt.sqrt(r)
-s = pt.rast([r, r2, r3])
+r3 = r.sqrt()
+s = spat.rast([r, r2, r3])
 s
 ```
 
 ```{code-cell} python
-pt.plot(s, figsize=(8, 6));
+s.plot(figsize=(8, 6));
 ```

@@ -1,4 +1,4 @@
-# Minimal makefile for the tappa Sphinx site.
+# Minimal makefile for the spat Sphinx site.
 
 SPHINXOPTS    ?=
 SPHINXBUILD   ?= sphinx-build

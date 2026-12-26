@@ -13,445 +13,470 @@ kernelspec:
 
 ## Introduction
 
-Almost any geographic variable of interest has spatial autocorrelation
-(see [the previous chapter](3-spauto)). That can be a problem in
-statistical tests, but it is a very useful feature when we want to
-predict values at locations where no measurements have been made; we
-can generally safely assume that values at nearby locations will be
-similar. There are several spatial interpolation techniques. We show
-some of them in this chapter.
+Almost any geographic variable of interest has [spatial autocorrelation](3-spauto.md). That can be a problem in statistical tests, but it is a very useful feature when we want to predict values at locations where no measurements have been made; as we can generally safely assume that values at nearby locations will be similar. There are several spatial interpolation techniques. We show some of them in this chapter.
 
-## Temperature in California
+## Precipitation in California
 
-We will be working with temperature data for California, USA. The
-data are CSVs that ship with this book.
+We will be working with precipitation data for California, USA.
 
 ```{code-cell} python
-from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-
-d = pd.read_csv(DATA / "precipitation.csv")
+DATA = "../../data/"
+d = pd.read_csv(DATA + "precipitation.csv")
 d.head()
 ```
 
 Compute annual precipitation.
 
 ```{code-cell} python
-mnts = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
-        "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+mnts = d.columns[5:17]
 d["prec"] = d[mnts].sum(axis=1)
-
-fig, ax = plt.subplots(figsize=(5, 3.5))
-ax.plot(np.sort(d["prec"]), marker="o", lw=0)
-ax.set_xlabel("Stations"); ax.set_ylabel("Annual precipitation (mm)");
+plt.plot(np.sort(d["prec"]), "o", mfc="none", color="black")
+plt.xlabel("Stations")
+plt.ylabel("Annual precipitation (mm)");
 ```
 
 Now make a quick map.
-
 ```{code-cell} python
-dsp = pt.vect(d, geom=("LONG", "LAT"), crs="+proj=longlat +datum=NAD83")
-CA  = pt.vect(str(DATA / "counties.gpkg"))
+dsp = spat.vect(d, geom=["LONG", "LAT"], crs="+proj=longlat +datum=NAD83")
+CA = spat.vect(DATA + "counties.gpkg")
 
-ax = pt.plot(CA, col="lightgray", lwd=2, border="darkgray",
-             legend=False, figsize=(6, 6))
-pt.plot(dsp, "prec", ax=ax, cex=1.5)
-pt.lines(CA, ax=ax);
+# define groups for mapping
+cuts = [0, 200, 300, 500, 1000, 3000]
+cols = ["yellow", "orange", "lightblue", "blue", "darkblue"]
+group = pd.cut(dsp["prec"], cuts)
+
+ax = CA.plot(border="darkgray", figsize=(7, 7))
+for g, col in zip(group.categories, cols):
+    dsp[group == g].points(ax=ax, col=col, label=f"{g.left} - {g.right}")
+ax.legend(title="precipitation");
 ```
 
-Transform longitude/latitude to planar coordinates, using the
-commonly used coordinate reference system for California ("Teale
-Albers") to assure that our interpolation results will align with
-other data sets we have.
+Transform longitude/latitude to planar coordinates, using the commonly used coordinate reference system for California ("Teale Albers") to assure that our interpolation results will align with other data sets we have.
 
 ```{code-cell} python
-TA = ("+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 "
-      "+x_0=0 +y_0=-4000000 +datum=WGS84 +units=m")
-dta  = dsp.project(TA)
+TA = "+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +x_0=0 +y_0=-4000000 +datum=WGS84 +units=m"
+dta = dsp.project(TA)
 cata = CA.project(TA)
 ```
 
-### Null model
+### NULL model
 
-We are going to interpolate (estimate for unsampled locations) the
-precipitation values. The simplest way would be to take the mean of
-all observations. We can consider that a "Null-model" that we can
-compare other approaches to. We'll use the Root Mean Square Error
-(RMSE) as evaluation statistic.
+We are going to interpolate (estimate for unsampled locations) the precipitation values. The simplest way would be to take the mean of all observations. We can consider that a "Null-model" that we can compare other approaches to. We'll use the Root Mean Square Error (RMSE) as evaluation statistic.
 
 ```{code-cell} python
-def rmse(observed, predicted):
-    obs = np.asarray(observed, dtype=float)
-    pre = np.asarray(predicted, dtype=float)
-    m = ~(np.isnan(obs) | np.isnan(pre))
-    return float(np.sqrt(np.mean((pre[m] - obs[m]) ** 2)))
-
-
-prec = d["prec"].to_numpy()
-null_rmse = rmse(prec, np.full_like(prec, prec.mean()))
-null_rmse
+def RMSE(observed, predicted):
+    return np.sqrt(np.nanmean((predicted - observed)**2))
 ```
 
-So 435 mm is our target. Can we do better (have a smaller RMSE)?
+Get the RMSE for the Null-model
+```{code-cell} python
+null = RMSE(dsp["prec"].mean(), dsp["prec"])
+null
+```
+
+So 435 is our target. Can we do better (have a smaller RMSE)?
 
 ### Proximity polygons
 
-Proximity polygons can be used to interpolate categorical variables.
-Another term for this is "nearest neighbour" interpolation.
+Proximity polygons can be used to interpolate categorical variables. Another term for this is "nearest neighbour" interpolation.
 
 ```{code-cell} python
-v = pt.voronoi(dta)
-ax = pt.plot(v, legend=False, figsize=(5, 5))
-pt.points(dta, ax=ax);
+v = dta.voronoi()
+ax = v.plot()
+dta.points(ax=ax, col="black", cex=0.25);
 ```
 
 Let's cut out what is not California, and map precipitation.
 
 ```{code-cell} python
 vca = v.crop(cata)
-pt.plot(vca, "prec", figsize=(5, 5));
+vca.plot("prec");
 ```
 
 Now we can `rasterize` the results like this.
 
 ```{code-cell} python
-r  = pt.rast(vca, resolution=10000)
-vr = pt.rasterize(vca, r, field="prec")
-pt.plot(vr, figsize=(5, 5));
+r = spat.rast(vca, resolution=10000)
+vr = vca.rasterize(r, "prec")
+vr.plot();
 ```
 
 And use 5-fold cross-validation to evaluate this model.
 
 ```{code-cell} python
 rng = np.random.default_rng(5132015)
-kf = rng.integers(0, 5, size=dta.nrow())
+kf = rng.integers(0, 5, len(dta))
 
-rmses = []
+rmse = np.zeros(5)
 for k in range(5):
-    test  = dta[kf == k]
+    test = dta[kf == k]
     train = dta[kf != k]
-    vk    = pt.voronoi(train)
-    p     = pt.extract(vk, test)
-    rmses.append(rmse(pt.vect_as_df(test)["prec"], p["prec"]))
-
-rmses = np.array(rmses)
-print("rmse per fold:", rmses.round(2))
-print("mean rmse:", rmses.mean().round(2))
-print("relative perf:", round(1 - rmses.mean() / null_rmse, 3))
+    v = train.voronoi()
+    p = v.extract(test)
+    rmse[k] = RMSE(test["prec"], p["prec"])
+rmse
 ```
 
-**Question 1**: *Describe what each step in the code chunk above does
-(that is, how does cross-validation work?)*
+```{code-cell} python
+rmse.mean()
+```
 
-**Question 2**: *How does the proximity-polygon approach compare to
-the NULL model?*
+```{code-cell} python
+# relative model performance
+perf = 1 - (rmse.mean() / null)
+perf.round(3)
+```
 
-**Question 3**: *You would not typically use proximity polygons for
-rainfall data. For what kind of data might you use them?*
+__Question 1__: *Describe what each step in the code chunk above does (that is, how does cross-validation work?)*
+
+__Question 2__: *How does the proximity-polygon approach compare to the NULL model?*
+
+__Question 3__: *You would not typically use proximity polygons for rainfall data. For what kind of data might you use them?*
 
 ### Nearest neighbour interpolation
 
-Here we do nearest neighbour interpolation considering multiple (5)
-neighbours and weighting them equally.
+Here we do nearest neighbour interpolation considering multiple (5) neighbours.
 
-We use `scipy.spatial.cKDTree` to find the *k* nearest neighbours and
-take an unweighted average. We compute predictions at every cell
-centre of `r`.
+We can use a "k-nearest neighbors" model from the `scikit-learn` package for this. First we fit a model, using the 'x' and 'y' coordinates as predictor variables. We set the number of neighbors to 5. By default, all five neighbors are equally weighted.
+
+The `interpolate` method makes a prediction for each cell of a SpatRaster, using the coordinates of the cells.
 
 ```{code-cell} python
-from scipy.spatial import cKDTree
+from sklearn.neighbors import KNeighborsRegressor
 
-xy = pt.crds(dta)
-y  = pt.vect_as_df(dta)["prec"].to_numpy()
-tree = cKDTree(xy)
+d = dta.values()
+d[["x", "y"]] = dta.crds()
 
-
-def knn_predict(target_xy, k, idp=0.0):
-    """k nearest neighbours; idp=0 -> unweighted, else 1/d^idp weights."""
-    dist, idx = tree.query(target_xy, k=k)
-    if k == 1:
-        return y[idx]
-    if idp == 0.0:
-        return y[idx].mean(axis=1)
-    w = 1.0 / np.maximum(dist, 1e-12) ** idp
-    return (w * y[idx]).sum(axis=1) / w.sum(axis=1)
-
-
-cell_xy = pt.xy_from_cell(r, np.arange(pt.ncell(r)))
-nn_vals = knn_predict(cell_xy, k=5, idp=0.0)
-nn = pt.set_values(pt.deepcopy(r), nn_vals.astype(np.float32))
-nnmsk = pt.mask(nn, vr)
-pt.plot(nnmsk, figsize=(5, 5));
+nnmodel = KNeighborsRegressor(5).fit(d[["x", "y"]], d["prec"])
+nn = r.interpolate(nnmodel)
+nn = nn.mask(vr)
+nn.plot(main="prediction");
 ```
 
-Cross-validate. We can re-fit a tree on training data inside the loop.
+Again we cross-validate the result. We write a function for this, such that we can also use it for other models. Note that we can use the `predict` method of the model to get predictions for the locations of the test points.
 
 ```{code-cell} python
-rmsenn = []
-for k in range(5):
-    test_xy  = xy[kf == k]
-    train_xy = xy[kf != k]
-    test_y   = y [kf == k]
-    train_y  = y [kf != k]
-    tk = cKDTree(train_xy)
-    _, ix = tk.query(test_xy, k=5)
-    pred = train_y[ix].mean(axis=1)
-    rmsenn.append(rmse(test_y, pred))
+def crossvalidate(model, d, y, kf):
+    rmse = np.zeros(5)
+    for k in range(5):
+        test = d[kf == k]
+        train = d[kf != k]
+        m = model.fit(train[["x", "y"]], train[y])
+        p = m.predict(test[["x", "y"]])
+        rmse[k] = RMSE(test[y], p)
+    return rmse
 
-rmsenn = np.array(rmsenn)
-print("rmse per fold:", rmsenn.round(2))
-print("mean rmse:", rmsenn.mean().round(2))
-print("relative perf:", round(1 - rmsenn.mean() / null_rmse, 3))
+rmsenn = crossvalidate(nnmodel, d, "prec", kf)
+rmsenn
+```
+
+```{code-cell} python
+rmsenn.mean()
+```
+
+```{code-cell} python
+1 - (rmsenn.mean() / null)
 ```
 
 ### Inverse distance weighted
 
-A more commonly used method is "inverse distance weighted"
-interpolation. The only difference with the nearest neighbour
-approach is that points further away get less weight in predicting a
-value at a location.
+A more commonly used method is "inverse distance weighted" interpolation. The only difference with the nearest neighbour approach is that points that are further away get less weight in predicting a value at a location. The weight is `1 / distance^p`. The "inverse distance power" `p` is often set to 2. Here we use all points as neighbors. The function below makes a model with these weights. (There is also a method `interp_idw` that is faster if you have a lot of data, see the [chapter on prediction](../pkg/9-predict.md)).
 
 ```{code-cell} python
-idw_vals = knn_predict(cell_xy, k=len(y), idp=2.0)
-idwr = pt.set_values(pt.deepcopy(r), idw_vals.astype(np.float32))
-idwr = pt.mask(idwr, vr)
-pt.plot(idwr, figsize=(5, 5));
+class IDW:
+    def __init__(self, n_neighbors=None, power=2):
+        self.n_neighbors = n_neighbors
+        self.power = power
+
+    def weight(self, distance):
+        # avoid dividing by zero
+        return 1 / np.maximum(distance, 1e-6)**self.power
+
+    def fit(self, x, y):
+        # by default, use all points
+        n = self.n_neighbors or len(x)
+        self.names = list(x.columns)
+        self.model = KNeighborsRegressor(n, weights=self.weight).fit(x, y)
+        return self
+
+    def predict(self, x):
+        return self.model.predict(x[self.names])
+
+idwmodel = IDW().fit(d[["x", "y"]], d["prec"])
+idw = r.interpolate(idwmodel)
+idwr = idw.mask(vr)
+idwr.plot(main="prediction");
 ```
 
-**Question 4**: *IDW generated rasters tend to have a noticeable
-artefact. What is that and what causes that?*
+__Question 4__: *IDW generated rasters tend to have a noticeable artefact. What is that and what causes that?*
 
-Cross-validate.
+Cross-validate again.
 
 ```{code-cell} python
-rmseidw = []
-for k in range(5):
-    test_xy  = xy[kf == k]
-    train_xy = xy[kf != k]
-    test_y   = y [kf == k]
-    train_y  = y [kf != k]
-    tk = cKDTree(train_xy)
-    dist, ix = tk.query(test_xy, k=len(train_y))
-    w = 1.0 / np.maximum(dist, 1e-12) ** 2
-    pred = (w * train_y[ix]).sum(axis=1) / w.sum(axis=1)
-    rmseidw.append(rmse(test_y, pred))
-
-rmseidw = np.array(rmseidw)
-print("mean rmse:", rmseidw.mean().round(2))
-print("relative perf:", round(1 - rmseidw.mean() / null_rmse, 3))
+rmse = crossvalidate(idwmodel, d, "prec", kf)
+rmse
 ```
 
-**Question 5**: *What happens to IDW if you use* `k=1`*and* `idp=1`*?
-Why? Illustrate with a map.*
+```{code-cell} python
+rmse.mean()
+```
 
-## California air-pollution data
+```{code-cell} python
+1 - (rmse.mean() / null)
+```
 
-We use the California air-pollution data to illustrate geostatistical
-(kriging) interpolation.
+__Question 5__: *Inspect the arguments used for the IDW model below, and make a map with it. What other name could you give to this method (IDW with these parameters)? Why?*
+
+```{code-cell} python
+idw2 = IDW(n_neighbors=1, power=1)
+```
+
+## California Air Pollution data
+
+We use California Air Pollution data to illustrate geostatistical (Kriging) interpolation.
 
 ### Data preparation
 
-We use the airqual dataset to interpolate ozone levels for
-California (averages for 1980-2009). Use the variable `OZDLYAV`
-(unit is parts per billion).
+We use the `airqual` dataset to interpolate ozone levels for California (averages for 1980-2009). Use the variable `OZDLYAV` (the unit is parts per million). The data are from the [California Air Resources Board](https://ww2.arb.ca.gov/node/3321).
 
-To get easier numbers to read, multiply `OZDLYAV` by 1000.
+Read the data file. To get easier numbers to read, I multiply `OZDLYAV` with 1000, so that the unit becomes parts per billion.
 
 ```{code-cell} python
-aq = pd.read_csv(DATA / "airqual.csv")
-aq = aq.dropna(subset=["OZDLYAV", "LONGITUDE", "LATITUDE"]).copy()
-aq["OZDLYAV"] = aq["OZDLYAV"] * 1000
-aq_v = pt.vect(aq, geom=("LONGITUDE", "LATITUDE"),
-               crs="+proj=longlat +datum=WGS84")
+x = pd.read_csv(DATA + "airqual.csv")
+x["OZDLYAV"] = x["OZDLYAV"] * 1000
+x = spat.vect(x, geom=["LONGITUDE", "LATITUDE"], crs="+proj=longlat +datum=WGS84")
 ```
 
-Project to Teale Albers in km (kriging often works better in km).
+Transform to Teale Albers. Note the `units=km`, which was needed to fit the variogram.
 
 ```{code-cell} python
-TAkm = ("+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 "
-        "+x_0=0 +y_0=-4000000 +datum=WGS84 +units=km")
-aq_v = aq_v.project(TAkm)
-ca   = CA.project(TAkm)
-
-xy_aq = pt.crds(aq_v)
-oz    = pt.vect_as_df(aq_v)["OZDLYAV"].to_numpy()
-xy_aq.shape, oz.shape
+TAkm = "+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +x_0=0 +y_0=-4000000 +datum=WGS84 +units=km"
+aq = x.project(TAkm)
 ```
 
-Create a template `SpatRaster` to interpolate to.
+Create a template SpatRaster to interpolate to.
 
 ```{code-cell} python
-r = pt.rast(ca, resolution=10)  # 10 km
-r
+ca = CA.project(TAkm)
+r = spat.rast(ca, resolution=10)  # 10 km because the CRS's units are in km
 ```
 
 ### Fit a variogram
 
-Use `pykrige` to fit a variogram and run ordinary kriging.
-
+First we create an empirical variogram `v`. For all pairs of points we compute the distance between the points, and half of the squared difference between the values (the semi-variance). We then compute the average of these for groups of pairs that are at a similar distance (here in steps of 20 km), up to a maximum distance (`cutoff`).
 ```{code-cell} python
-from pykrige.ok import OrdinaryKriging
+from scipy.spatial.distance import pdist
 
-OK = OrdinaryKriging(
-    xy_aq[:, 0], xy_aq[:, 1], oz,
-    variogram_model="exponential",
-    nlags=20, verbose=False, enable_plotting=False,
-)
-print("variogram parameters:", OK.variogram_model_parameters)
+p = pd.DataFrame(aq.crds(), columns=["x", "y"])
+p["OZDLYAV"] = aq["OZDLYAV"]
+
+def variogram(xy, z, width, cutoff):
+    d = pdist(xy)
+    # half of the squared difference
+    g = pdist(z.reshape(-1, 1))**2 / 2
+    x = pd.DataFrame({"dist": d, "gamma": g})
+    x = x[(d > 0) & (d <= cutoff)]
+    b = x.groupby(np.ceil(x["dist"] / width))
+    v = b.mean()
+    v.insert(0, "np", b.size())
+    return v.reset_index(drop=True)
+
+v = variogram(p[["x", "y"]].to_numpy(), p["OZDLYAV"].to_numpy(), width=20, cutoff=450)
+v
 ```
 
-Plot the empirical and modelled variogram.
+```{code-cell} python
+v.plot.scatter("dist", "gamma", ylim=(0, 120));
+```
+
+Now, fit a model variogram. We define a function for the exponential model, with three parameters: the partial sill, the range, and the nugget. We use `curve_fit` to find the best values for the parameters, starting from an initial guess (`p0`). Distance classes with more pairs, and that are for shorter distances, get more weight.
+```{code-cell} python
+from scipy.optimize import curve_fit
+
+def exponential(h, psill, range, nugget):
+    return nugget + psill * (1 - np.exp(-h / range))
+
+def fit_variogram(v, model, p0):
+    # weights: number of pairs / distance squared
+    sigma = v["dist"] / np.sqrt(v["np"])
+    return curve_fit(model, v["dist"], v["gamma"], p0=p0, sigma=sigma)[0]
+
+fve = fit_variogram(v, exponential, [85, 75, 20])
+fve
+```
 
 ```{code-cell} python
-lags  = OK.lags
-gam   = OK.semivariance
-model = OK.variogram_function(OK.variogram_model_parameters, lags)
+h = np.arange(1, 401)
+plt.plot(h, exponential(h, *fve), color="black")
+plt.plot(v["dist"], v["gamma"], "o", color="red")
+plt.ylim(0, 120)
+plt.xlabel("distance")
+plt.ylabel("semivariance");
+```
 
-fig, ax = plt.subplots(figsize=(5, 3.5))
-ax.scatter(lags, gam, color="red", s=20, label="empirical")
-ax.plot(lags, model, color="blue", lw=2, label="exponential")
-ax.set_xlabel("Distance (km)"); ax.set_ylabel("Semivariance");
-ax.legend();
+Try a different type (spherical instead of exponential)
+```{code-cell} python
+def spherical(h, psill, range, nugget):
+    x = np.minimum(h / range, 1)
+    return nugget + psill * (1.5 * x - 0.5 * x**3)
+
+fvs = fit_variogram(v, spherical, [85, 75, 20])
+fvs
+```
+
+Both look pretty good in this case.
+
+Here are both models together
+```{code-cell} python
+plt.plot(h, exponential(h, *fve), color="black", label="exponential")
+plt.plot(h, spherical(h, *fvs), color="blue", label="spherical")
+plt.plot(v["dist"], v["gamma"], "o", color="red")
+plt.ylim(0, 120)
+plt.xlabel("distance")
+plt.ylabel("semivariance")
+plt.legend();
 ```
 
 ### Ordinary kriging
 
-Predict on the raster grid.
-
+We use variogram `fve` in a kriging interpolation, with the `pykrige` package. (Note that in `pykrige` the range of the exponential model is the "effective range", which is three times larger.) The model returns the predicted value, and the kriging variance.
 ```{code-cell} python
-cell_xy = pt.xy_from_cell(r, np.arange(pt.ncell(r)))
-pred, var = OK.execute("points", cell_xy[:, 0], cell_xy[:, 1])
+from pykrige.ok import OrdinaryKriging
 
-ok_pred = pt.set_values(pt.deepcopy(r), np.asarray(pred,
-                       dtype=np.float32))
-ok_var  = pt.set_values(pt.deepcopy(r), np.asarray(var,
-                       dtype=np.float32))
-ok = pt.rast([ok_pred, ok_var])
-ok = pt.set_names(ok, ["prediction", "variance"])
-ok = pt.mask(ok, ca)
-pt.plot(ok, figsize=(8, 4));
+def krige(d):
+    psill, rng, nugget = fve
+    return OrdinaryKriging(
+        d["x"].to_numpy(), d["y"].to_numpy(), d["OZDLYAV"].to_numpy(),
+        variogram_model="exponential",
+        variogram_parameters={"psill": psill, "range": 3 * rng, "nugget": nugget}
+    )
+
+def predkrige(m, d):
+    pred, var = m.execute("points", d["x"].to_numpy(), d["y"].to_numpy())
+    return pd.DataFrame({"prediction": pred, "variance": var})
+
+k = krige(p)
+# predicted values
+kp = r.interpolate(k, predkrige)
+ok = kp.mask(ca)
+ok.plot(figsize=(9, 4.5));
 ```
 
 ### Compare with other methods
 
-IDW (using all neighbours, power 2):
+Let's use IDW interpolation again. The basic approach first.
 
 ```{code-cell} python
-tree = cKDTree(xy_aq)
-
-
-def idw_grid(target_xy, src_xy, src_y, k=None, idp=2.0):
-    if k is None:
-        k = len(src_y)
-    tk = cKDTree(src_xy)
-    dist, ix = tk.query(target_xy, k=k)
-    w = 1.0 / np.maximum(dist, 1e-12) ** idp
-    return (w * src_y[ix]).sum(axis=1) / w.sum(axis=1)
-
-
-idw_pred = idw_grid(cell_xy, xy_aq, oz, idp=2.0)
-idp = pt.set_values(pt.deepcopy(r), idw_pred.astype(np.float32))
-idp = pt.mask(idp, ca)
-pt.plot(idp, figsize=(5, 5));
+idm = IDW().fit(p[["x", "y"]], p["OZDLYAV"])
+idp = r.interpolate(idm)
+idp = idp.mask(ca)
+idp.plot(main="prediction");
 ```
 
-A thin-plate spline using `scipy.interpolate.RBFInterpolator`:
+We can find good values for the idw parameters (distance decay and number of neighbours) through optimization. For simplicity's sake I only do that once here, not *k* times. We simply try a number of combinations of values, and use the combination that has the lowest RMSE.
+
+```{code-cell} python
+rng = np.random.default_rng(20150518)
+i = rng.random(len(p)) < 0.2
+tst = p[i]
+trn = p[~i]
+
+opt = []
+for n in [2, 4, 6, 8, 10, 12, 16, 20]:
+    for power in [0.5, 1, 1.5, 2, 2.5, 3]:
+        m = IDW(n, power).fit(trn[["x", "y"]], trn["OZDLYAV"])
+        opt.append([n, power, RMSE(tst["OZDLYAV"], m.predict(tst))])
+
+opt = pd.DataFrame(opt, columns=["n", "power", "RMSE"]).sort_values("RMSE")
+opt.head()
+```
+
+Our optimal IDW model
+```{code-cell} python
+best = opt.iloc[0]
+idwbest = IDW(int(best["n"]), best["power"]).fit(p[["x", "y"]], p["OZDLYAV"])
+idw = r.interpolate(idwbest)
+idw = idw.mask(ca)
+idw.plot(main="prediction");
+```
+
+And now, for something completely different, a thin plate spline model. The `smoothing` parameter determines how closely the surface follows the data. With zero smoothing, the surface goes exactly through all the points. We use the same approach to find a good value.
 
 ```{code-cell} python
 from scipy.interpolate import RBFInterpolator
 
-tps_model = RBFInterpolator(xy_aq, oz, kernel="thin_plate_spline",
-                            smoothing=0.0)
-tps_pred  = tps_model(cell_xy)
-tps = pt.set_values(pt.deepcopy(r), tps_pred.astype(np.float32))
-tps = pt.mask(tps, ca)
-pt.plot(tps, figsize=(5, 5));
+def TPS(d, smoothing):
+    return RBFInterpolator(d[["x", "y"]], d["OZDLYAV"], kernel="thin_plate_spline", smoothing=smoothing)
+
+smooth = [0, 10, 100, 1000, 10000, 100000]
+e = [RMSE(tst["OZDLYAV"], TPS(trn, s)(tst[["x", "y"]])) for s in smooth]
+pd.DataFrame({"smoothing": smooth, "RMSE": e})
+```
+
+```{code-cell} python
+s = smooth[np.argmin(e)]
+tps = r.interpolate(TPS(p, s), lambda m, d: m(d[["x", "y"]]))
+tps = tps.mask(ca)
+tps.plot(main="prediction");
 ```
 
 ### Cross-validation
 
-Cross-validate the three methods (IDW, ordinary kriging, TPS) and
-build an RMSE-weighted ensemble.
+Cross-validate the three methods (IDW, Ordinary kriging, TPS) and add an ensemble model. In the ensemble, the predictions are weighted by the inverse of the RMSE, such that better models get more weight. (To keep things simple, we use the test data to compute the weights; that makes the ensemble look a bit better than it really is).
 
 ```{code-cell} python
-rng = np.random.default_rng(20150518)
-k_idx = rng.integers(0, 5, size=len(oz))
+rng = np.random.default_rng(1)
+k = rng.integers(0, 5, len(p))
+y = p["OZDLYAV"]
 
-idwrmse  = np.zeros(5)
-krigrmse = np.zeros(5)
-tpsrmse  = np.zeros(5)
-ensrmse  = np.zeros(5)
-
+rms = pd.DataFrame(np.zeros((5, 4)), columns=["IDW", "OK", "TPS", "Ensemble"])
 for i in range(5):
-    train_m = k_idx != i
-    test_m  = k_idx == i
-    Xt = xy_aq[test_m];  yt = oz[test_m]
-    Xtr = xy_aq[train_m]; ytr = oz[train_m]
+    test = p[k == i]
+    train = p[k != i]
+    obs = test["OZDLYAV"]
 
-    p1 = idw_grid(Xt, Xtr, ytr, idp=2.0)
-    idwrmse[i] = rmse(yt, p1)
+    p1 = idwbest.fit(train[["x", "y"]], train["OZDLYAV"]).predict(test)
+    p2 = predkrige(krige(train), test)["prediction"].to_numpy()
+    p3 = TPS(train, s)(test[["x", "y"]])
+    e = np.array([RMSE(obs, x) for x in [p1, p2, p3]])
 
-    OKi = OrdinaryKriging(
-        Xtr[:, 0], Xtr[:, 1], ytr,
-        variogram_model="exponential", nlags=20, verbose=False,
-        enable_plotting=False,
-    )
-    p2, _ = OKi.execute("points", Xt[:, 0], Xt[:, 1])
-    p2 = np.asarray(p2)
-    krigrmse[i] = rmse(yt, p2)
+    w = 1 / e
+    weights = w / w.sum()
+    ensemble = p1 * weights[0] + p2 * weights[1] + p3 * weights[2]
+    rms.loc[i] = [*e, RMSE(obs, ensemble)]
 
-    tps_i = RBFInterpolator(Xtr, ytr, kernel="thin_plate_spline",
-                            smoothing=0.0)
-    p3 = tps_i(Xt)
-    tpsrmse[i] = rmse(yt, p3)
-
-    w  = np.array([idwrmse[i], krigrmse[i], tpsrmse[i]])
-    ww = w / w.sum()
-    ensemble = ww[0] * p1 + ww[1] * p2 + ww[2] * p3
-    ensrmse[i] = rmse(yt, ensemble)
-
-rms = pd.Series(
-    {"IDW": idwrmse.mean(),
-     "OK":  krigrmse.mean(),
-     "TPS": tpsrmse.mean(),
-     "ENS": ensrmse.mean()}
-).round(3)
-rms
+rms.mean()
 ```
 
-**Question 6**: *Which method performed best?*
+__Question 6__: *Which method performed best?*
 
-We can use the RMSE values to make a weighted ensemble. We use the
-normalized difference between a model's RMSE and the NULL model as
-weights.
+We can use the RMSE values to make a weighted ensemble. Here I use the normalized difference between a model's RMSE and that of the NULL model as weights. Note that the weights must be in the same order as the layers.
 
 ```{code-cell} python
-nullrmse = rmse(oz, np.full_like(oz, oz.mean()))
-w  = nullrmse - np.array([rms["IDW"], rms["OK"], rms["TPS"]])
-ww = w / w.sum()
-print("weights:", ww.round(3), "sum:", ww.sum())
+nullrmse = RMSE(y, y.mean())
+w = nullrmse - rms.mean()[["IDW", "OK", "TPS"]]
+# normalize weights to sum to 1
+weights = w / w.sum()
+weights
+```
 
-ens = ww[0] * pt.values(idp) + \
-      ww[1] * pt.values(ok)[:, 0:1] + \
-      ww[2] * pt.values(tps)
+```{code-cell} python
+s = spat.rast([idw, ok["prediction"], tps])
+ensemble = (s * weights.tolist()).sum()
 ```
 
 And compare maps.
-
 ```{code-cell} python
-ens_r = pt.set_values(pt.deepcopy(r), ens.reshape(-1).astype(np.float32))
-s = pt.rast([idp, pt.subset(ok, [0]), tps, ens_r])
-s = pt.set_names(s, ["IDW", "OK", "TPS", "Ensemble"])
-s = pt.mask(s, ca)
-pt.plot(s, figsize=(8, 6));
+s = spat.rast([s, ensemble])
+s.names = ["IDW", "OK", "TPS", "Ensemble"]
+s.plot(figsize=(10, 9));
 ```
 
-**Question 7**: *Show where the largest difference exists between
-IDW and OK.*
+__Question 7__: *Show where the largest differences exist between IDW and OK.*
 
-**Question 8**: *Show the 95% confidence interval of the OK
-prediction.*
+__Question 8__: *Show the 95% confidence interval of the OK prediction.*

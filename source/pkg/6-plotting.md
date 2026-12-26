@@ -11,30 +11,35 @@ kernelspec:
 
 # Plotting
 
-Several functions have been implemented for `SpatRaster` objects to create maps
-and other plot types. Use `pt.plot()` to create a map of a `SpatRaster` object.
-When `pt.plot()` is used with a multi-layer `SpatRaster`, all layers are plotted
-(up to 16), unless the layers desired are indicated with an additional argument.
-You can add vector type spatial data (points, lines, polygons) with
-`pt.points()`, `pt.lines()`, and `pt.polys()`.
+Use `plot` to create a map of a `SpatRaster` or a `SpatVector`. By default, a legend is added
+to the map of a `SpatRaster`. The maps are made with *Matplotlib*, and `plot` returns the
+*Matplotlib* `Axes` of the map (or an array of these, if there are multiple maps).
 
-Multi-layer `SpatRaster`s can be plotted as a single RGB image when the layers
-are declared as RGB channels (red, green, blue); see `pt.plot_rgb()` and
-`SpatRaster.setRGB()`.
+After plotting a `SpatRaster` you can add vector type spatial data (points, lines, polygons).
+You can do this with the methods `points`, `lines`, and `polys`, of a `SpatVector`. When plot
+is used with a multi-layer `SpatRaster` object, all layers are plotted (up to 16), unless the
+layers desired are indicated with an additional argument.
+
+Multi-layer `SpatRaster` objects can be plotted as a single image if the layers are declared as
+RGB channels (red, green, blue), see `set_rgb`.
 
 ```{code-cell} python
-:tags: [raster-20a]
-from pathlib import Path
-import matplotlib.pyplot as plt
-import tappa as pt
+import spat
 
-DATA = Path("../../data").resolve()
-b = pt.rast(str(DATA / "logo.tif"))
-pt.nlyr(b)
-b.getRGB()
-pt.plot(b, figsize=(5, 4));
+DATA = "../../data/"
+b = spat.rast(DATA + "logo.tif")
+b.nlyr
 ```
 
-You can also use other plotting functions with a `SpatRaster` as argument,
-including `pt.hist()` and `pt.density()`. For interactive maps, consider
-[leafmap](https://leafmap.org/) or other *Matplotlib*-based extensions.
+```{code-cell} python
+b.rgb
+```
+
+```{code-cell} python
+b.plot();
+```
+
+You can also use a number of other plotting methods with a `SpatRaster`, including `hist`,
+`persp`, `contour`, and `density`.
+
+See the [chapter on maps](../spatial/9-maps.md) for more examples.

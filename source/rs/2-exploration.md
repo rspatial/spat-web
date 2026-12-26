@@ -11,220 +11,247 @@ kernelspec:
 
 # Exploration
 
-In this chapter we describe how to explore satellite remote sensing data with
-*Python* and *tappa*, and how to use them to make maps.
+In this chapter we describe how to explore satellite remote sensing data with *Python*. We also show how to use them to make maps.
 
-We primarily use a spatial subset of a Landsat 8 scene collected on June 14,
-2017. The subset covers the area between
-[Concord and Stockton](https://www.google.com/maps/@37.940913,-121.7143556,55474m/data=!3m1!1e3),
-California, USA.
+We will primarily use a spatial subset of a Landsat 8 scene collected on June 14, 2017. The subset covers the area between [Concord and Stockton](https://www.google.com/maps/@37.940913,-121.7143556,55474m/data=!3m1!1e3), in California, USA.
 
-All Landsat scenes have a unique product ID and metadata. For example, the
-product identifier used here is `LC08_044034_20170614`: OLI/TIRS on Landsat 8,
-WRS path 44, row 34, acquired 2017-06-14. Landsat scenes are commonly delivered
-as separate files per band, combined into a single zip archive.
+All Landsat scenes have a unique product ID and metadata. You can find information on the Landsat sensor, satellite, [location on Earth (WRS path, WRS row)](https://landsat.gsfc.nasa.gov/about/worldwide-reference-system) and acquisition date from the product ID. For example, the product identifier of the data we will use is 'LC08_044034_20170614'. Based on [this guide](https://www.usgs.gov/faqs/what-naming-convention-landsat-collections-level-1-scenes), you can see that the Sensor-Satellite is OLI/TIRS combined Landsat 8, WRS Path 44, WRS Row 34 and that the data were collected on June 14, 2017. Landsat scenes are most commonly delivered as separate files for each band, combined into a single zip file.
 
-Download the data first (see [Chapter 1](1-introduction) if you have not already
-done so).
-
-```{code-cell} python
-from pathlib import Path
-import urllib.request
-import zipfile
-import numpy as np
-import pandas as pd
-import matplotlib.pyplot as plt
-import tappa as pt
-
-DATA = Path("../../data").resolve()
-RS = DATA / "rs"
-if not (RS / "LC08_044034_20170614_B2.tif").exists():
-    urllib.request.urlretrieve(
-        "https://geodata.ucdavis.edu/rspatial/rs.zip", RS / "rs.zip")
-    with zipfile.ZipFile(RS / "rs.zip") as zf:
-        zf.extractall(DATA)
-```
+We will start by exploring and visualizing the data (see [Chapter 1](1-introduction.md) for data downloading instructions if you have not already done so).
 
 ## Image properties
 
-Create `SpatRaster` objects for single Landsat layers (bands):
+Create SpatRaster objects for single Landsat layers (bands).
 
 ```{code-cell} python
-b2 = pt.rast(str(RS / "LC08_044034_20170614_B2.tif"))   # Blue
-b3 = pt.rast(str(RS / "LC08_044034_20170614_B3.tif"))   # Green
-b4 = pt.rast(str(RS / "LC08_044034_20170614_B4.tif"))   # Red
-b5 = pt.rast(str(RS / "LC08_044034_20170614_B5.tif"))   # NIR
+import os
+import matplotlib.pyplot as plt
+import spat
+
+DATA = "../../data/"
+
+# Blue
+b2 = spat.rast(DATA + "rs/LC08_044034_20170614_B2.tif")
+
+# Green
+b3 = spat.rast(DATA + "rs/LC08_044034_20170614_B3.tif")
+
+# Red
+b4 = spat.rast(DATA + "rs/LC08_044034_20170614_B4.tif")
+
+# Near Infrared (NIR)
+b5 = spat.rast(DATA + "rs/LC08_044034_20170614_B5.tif")
+```
+
+Print the variables to check. For example:
+```{code-cell} python
 b2
 ```
 
+You can see the spatial resolution, extent, number of layers, coordinate reference system and more.
+
 ## Image information and statistics
 
+The code below shows how you can access various properties from a SpatRaster object.
+
 ```{code-cell} python
-print("CRS:", pt.crs(b2))
-print("ncell:", pt.ncell(b2), "dim:", b2.nrow(), b2.ncol())
-print("res:", pt.res(b2))
-print("nlyr:", pt.nlyr(b2))
-print("same extent:", pt.ext(b2).vector == pt.ext(b3).vector)
-print("same resolution:", pt.res(b2) == pt.res(b3))
+# coordinate reference system (CRS)
+print(b2.crs)
 ```
 
-Combine single-layer rasters into a multi-band image:
+```{code-cell} python
+# Number of cells, rows, columns
+b2.ncell, b2.nrow, b2.ncol
+```
 
 ```{code-cell} python
-s = pt.rast([b5, b4, b3])
+# spatial resolution
+b2.res
+```
+
+```{code-cell} python
+# Number of layers (bands in remote sensing jargon)
+b2.nlyr
+```
+
+```{code-cell} python
+# Do the bands have the same extent, number of rows and columns, projection, resolution, and origin
+b2.compare_geom(b3)
+```
+
+You can create a SpatRaster with multiple layers from the existing SpatRaster (single layer) objects.
+
+```{code-cell} python
+s = spat.rast([b5, b4, b3])
+# Check the properties of the multi-band image
 s
 ```
 
-Or stack from filenames:
+You can also create the multi-layer SpatRaster using the filenames.
 
 ```{code-cell} python
-filenames = [str(RS / f"LC08_044034_20170614_B{i}.tif") for i in range(1, 12)]
-landsat = pt.rast(filenames)
+# first create a list of filenames
+filenames = [DATA + f"rs/LC08_044034_20170614_B{i}.tif" for i in range(1, 12)]
+filenames
+```
+
+```{code-cell} python
+landsat = spat.rast(filenames)
 landsat
 ```
 
-The 11 layers represent: Ultra Blue, Blue, Green, Red, NIR, SWIR1, SWIR2,
-Panchromatic, Cirrus, TIRS1, TIRS2.
+Above we created a SpatRaster with 11 layers. The layers represent reflection intensity in the following wavelengths: Ultra Blue, Blue, Green, Red, Near Infrared (NIR), Shortwave Infrared (SWIR) 1, Shortwave Infrared (SWIR) 2, Panchromatic, Cirrus, Thermal Infrared (TIRS) 1, Thermal Infrared (TIRS) 2. The two thermal layers are different from the others: they have "brightness temperature" in Kelvin.
 
 ## Single band and composite maps
 
-```{code-cell} python
-:tags: [rs2multi]
-fig, axes = plt.subplots(2, 2, figsize=(9, 7))
-for ax, band, title in zip(axes.flat, [b2, b3, b4, b5],
-                           ["Blue", "Green", "Red", "NIR"]):
-    pt.plot(band, ax=ax, col="gray", main=title)
-plt.tight_layout();
-```
-
-True-colour composite (bands 4, 3, 2 = red, green, blue):
+You can plot individual layers of a multi-spectral image.
 
 ```{code-cell} python
-:tags: [truecolor]
-landsat_rgb = pt.rast([b4, b3, b2])
-pt.plot_rgb(landsat_rgb, stretch="lin", figsize=(7, 6));
+fig, axes = plt.subplots(2, 2, figsize=(9, 7), layout="constrained")
+for x, name, ax in zip([b2, b3, b4, b5], ["Blue", "Green", "Red", "NIR"], axes.flat):
+    x.plot(main=name, col="gray", ax=ax)
 ```
 
-False-colour composite (NIR, red, green):
+The legends of the maps created above can range between 0 and 1. Notice the difference in shading and range of legends between the different bands. This is because different surface features reflect the incident solar radiation differently. Each layer represents how much incident solar radiation is reflected for a particular wavelength range. For example, vegetation reflects more energy in NIR than other wavelengths and thus appears brighter. In contrast, water absorbs most of the energy in the NIR wavelength and it appears dark.
+
+We do not gain that much information from these grey-scale plots; they are often combined into a "composite" to create more interesting plots. You can learn more about color composites in remote sensing [here](https://crisp.nus.edu.sg/~research/tutorial/opt_int.htm) and also in the section below.
+
+To make a "true (or natural) color" image, that is, something that looks like a normal photograph (vegetation in green, water blue etc), we need bands in the red, green and blue regions. For this Landsat image, band 4 (red), 3 (green), and 2 (blue) can be used. With `plot_rgb` we can combine them into a single composite image. Note the use of `stretch="lin"` (otherwise the image will be pitch-dark).
 
 ```{code-cell} python
-:tags: [rs2plotrgb]
-landsat_fcc = pt.rast([b5, b4, b3])
-pt.plot_rgb(landsat_fcc, stretch="lin", figsize=(7, 6));
+landsatRGB = spat.rast([b4, b3, b2])
+landsatRGB.plot_rgb(stretch="lin");
 ```
 
-**Question 1**: *Use `pt.plot_rgb()` with the 11-layer `landsat` object to
-create true- and false-colour composites (remember the band positions).*
+The true-color composite reveals much more about the landscape than the earlier gray images. Another popular image visualization method in remote sensing is known as a "false color" image in which NIR, red, and green bands are combined. This representation is popular as it makes it easy to see the vegetation (in red).
+
+```{code-cell} python
+landsatFCC = spat.rast([b5, b4, b3])
+landsatFCC.plot_rgb(stretch="lin");
+```
+
+__Question 1__: *Now use the* `plot_rgb` *function with the multi-band (11 layers)* `landsat` *SpatRaster to create a true and false color composite (hint: remember the position of the bands).*
 
 ## Subset and rename bands
 
+You can select specific layers (bands) using the `subset` method, or via indexing. Remember that in *Python* the first layer is number 0. Thus, layer 0 has band 1.
+
 ```{code-cell} python
-landsatsub1 = pt.subset(landsat, list(range(3)))   # first 3 bands (0-based)
-landsatsub2 = pt.subset(landsat, list(range(3)))
-print(pt.nlyr(landsat), pt.nlyr(landsatsub1), pt.nlyr(landsatsub2))
+# select first 3 bands only
+landsatsub1 = landsat.subset([0, 1, 2])
+# same
+landsatsub2 = landsat[[0, 1, 2]]
+
+# Number of bands in the original and new data
+landsat.nlyr, landsatsub1.nlyr, landsatsub2.nlyr
 ```
 
-Keep the first seven bands and set descriptive names:
+We won't use the last four bands in `landsat`. You can remove those by selecting the ones we want.
 
 ```{code-cell} python
-landsat = pt.subset(landsat, list(range(7)))
-pt.set_names(landsat, ["ultra-blue", "blue", "green", "red",
-                       "NIR", "SWIR1", "SWIR2"])
-print(landsat.names)
+landsat = landsat[list(range(7))]
+```
+
+For clarity, it is useful to set the names of the bands ([source](https://www.usgs.gov/faqs/what-are-band-designations-landsat-satellites)).
+
+```{code-cell} python
+landsat.names
+```
+
+```{code-cell} python
+landsat.names = ["ultra-blue", "blue", "green", "red", "NIR", "SWIR1", "SWIR2"]
+landsat.names
 ```
 
 ## Spatial subset or crop
 
+Spatial subsetting can be used to limit analysis to a geographic subset of the image. Spatial subsets can be created with the `crop` function, using a `SpatExtent` object, or another spatial object from which an Extent can be extracted.
+
 ```{code-cell} python
-:tags: [crop]
-print(pt.ext(landsat))
-e = pt.ext(624387, 635752, 4200047, 4210939)
-landsatcrop = pt.crop(landsat, e)
-landsatcrop
+landsat.extent
 ```
 
-**Question 2**: *Use `landsatcrop` to plot true- and false-colour composites.*
+```{code-cell} python
+e = spat.ext(624387, 635752, 4200047, 4210939)
+
+# crop landsat by the extent
+landsatcrop = landsat.crop(e)
+```
+
+__Question 2__: *Use the* `landsatcrop` *image to plot a true and false color composite.*
 
 ## Saving results to disk
 
+At this stage we may want to save the raster to disk with `write`. Multiple file types are supported. We will use the commonly used GeoTiff format.
+
 ```{code-cell} python
-pt.write(landsatcrop, str(RS / "cropped-landsat.tif"), overwrite=True)
+landsatcrop.write("cropped-landsat.tif", overwrite=True)
 ```
+
+```{code-cell} python
+:tags: [remove-cell]
+os.remove("cropped-landsat.tif")
+```
+
+*Note*: Check the package documentation (`help(spat.SpatRaster.write)`) for additional helpful arguments that can be added.
 
 ## Relation between bands
 
-Sample cell values and plot band relationships:
+A scatterplot matrix can be helpful in exploring relationships between raster layers. This can be done with the `pairs` method.
+
+A plot of reflection in the ultra-blue wavelength against reflection in the blue wavelength.
 
 ```{code-cell} python
-:tags: [rs2pairs1]
-samp = pt.spat_sample(landsatcrop, 3000, method="random")
-bands = [c for c in samp.columns if c not in ("cell", "x", "y")]
-plt.figure(figsize=(5, 5))
-plt.scatter(samp[bands[0]], samp[bands[1]], s=2, alpha=0.3)
-plt.xlabel("Band 1"); plt.ylabel("Band 2")
-plt.title("Ultra-blue versus Blue");
+landsatcrop[[0, 1]].pairs();
 ```
 
+A plot of reflection in the red wavelength against reflection in the NIR wavelength.
+
 ```{code-cell} python
-:tags: [rs2pairs2]
-plt.figure(figsize=(5, 5))
-plt.scatter(samp[bands[3]], samp[bands[4]], s=2, alpha=0.3)
-plt.xlabel("Band 4"); plt.ylabel("Band 5")
-plt.title("Red versus NIR");
+landsatcrop[[3, 4]].pairs();
 ```
+
+The first plot reveals high correlations between the blue wavelength regions. Because of the high correlation, we can just use one of the blue bands without losing much information.
+
+This distribution of points in the second plot (between NIR and red) is unique due to its triangular shape. Vegetation reflects much more in the NIR range than in the red range, and creates the upper corner close to the NIR (y) axis. Water absorbs energy from all the bands and occupies the location close to the origin. The furthest corner is created due to highly reflecting surface features like bright soil or concrete (see [Baret et al.](http://www.ipgp.fr/~jacquemoud/publications/baret1993a.pdf)).
 
 ## Extract cell values
 
+Often we want to get the values of raster cells (pixels in remote sensing jargon) for specific geographic locations or areas. The `extract` function is used to get raster values at the locations of other spatial data. You can use points, lines, or polygons. When using points, `extract` returns the values of a `SpatRaster` object for the cells in which a set of points fall.
+
 ```{code-cell} python
-import geopandas as gpd
-from shapely.geometry import Point
+# load the polygons with land use land cover information
+samp = spat.vect(DATA + "rs/lcsamples.gpkg")
 
-def sample_polygons(gpkg, n, seed=0):
-    """Random points inside polygons (spat_sample is raster-only for now)."""
-    gdf = gpd.read_file(gpkg)
-    rng = np.random.default_rng(seed)
-    pts, classes = [], []
-    bounds = gdf.total_bounds
-    while len(pts) < n:
-        x, y = rng.uniform(bounds[0], bounds[2]), rng.uniform(bounds[1], bounds[3])
-        p = Point(x, y)
-        for _, row in gdf.iterrows():
-            if row.geometry.contains(p):
-                pts.append((x, y))
-                classes.append(row["class"])
-                break
-    v = pt.vect(np.array(pts), crs=str(gdf.crs))
-    return pt.set_values(v, pd.DataFrame({"class": classes}))
+# generate 50 point samples from the polygons
+ptsamp = samp.spat_sample(50, "regular")
 
-ptsamp = sample_polygons(RS / "lcsamples.gpkg", 50, seed=555)
-df = pt.extract(landsat, ptsamp)
+# We use the x-y coordinates to extract the spectral values for the locations
+df = landsat.extract(ptsamp)
+
+# To see some of the reflectance values
 df.head()
 ```
 
 ## Spectral profiles
 
+A plot of the spectrum (all bands) for pixels representing a certain earth surface feature (e.g. water) is known as a spectral profile. Such profiles demonstrate the differences in spectral properties of various earth surface features and constitute the basis for image analysis. Spectral values can be extracted from any multispectral data set using the `extract` function. In the above example, we extracted values of Landsat data for the samples. These samples include: cropland, water, fallow, built and open. First we compute the mean reflectance values for each class and each band.
+
 ```{code-cell} python
-pts_df = pt.vect_as_df(ptsamp)
-df["class"] = pts_df["class"].values
-band_cols = [c for c in df.columns if c not in ("ID", "class", "cell")]
-ms = df.groupby("class")[band_cols].mean()
+ms = df[landsat.names].groupby(ptsamp["class"]).mean()
 ms
 ```
 
-```{code-cell} python
-:tags: [rs2spect]
-mycolor = ["darkred", "yellow", "burlywood", "cyan", "blue"]
-x = np.arange(1, len(band_cols) + 1)
+Now we plot the mean spectra of these features. Here the numbers on the horizontal axis are the band numbers, starting at 1.
 
-fig, ax = plt.subplots(figsize=(6, 4))
-for (cls, row), col in zip(ms.iterrows(), mycolor):
-    ax.plot(x, row.values, lw=3, color=col, label=cls)
-ax.set_xlabel("Bands"); ax.set_ylabel("Reflectance")
-ax.set_ylim(0, 0.6)
-ax.set_title("Spectral Signatures", fontweight="bold")
-ax.legend(loc="upper left");
+```{code-cell} python
+mycolor = ["darkred", "yellow", "burlywood", "cyan", "blue"]
+
+fig, ax = plt.subplots(figsize=(7, 5))
+for name, color in zip(ms.index, mycolor):
+    ax.plot(range(1, 8), ms.loc[name], lw=3, color=color, label=name)
+ax.set(ylim=(0, 0.6), xlabel="Bands", ylabel="Reflectance", title="Spectral Signatures")
+ax.legend(loc="upper left", frameon=False);
 ```
 
-The spectral signatures show how different surface features reflect energy
-across wavelengths. Water has relatively low reflection in all bands; built,
-fallow, and open areas reflect more in longer wavelengths.
+The spectral signatures (profiles) show (dis)similarity in the reflectance of different features on the earth's surface (or above it). 'Water' shows relatively low reflection in all wavelengths, and 'built', 'fallow' and 'open' have relatively high reflectance in the longer wavelengths.

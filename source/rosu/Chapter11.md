@@ -11,181 +11,229 @@ kernelspec:
 
 # Map overlay
 
-This page accompanies Chapter 11 in
-[O'Sullivan and Unwin (2010)](https://www.wiley.com/en-us/Geographic+Information+Analysis%2C+2nd+Edition-p-9780470288573).
+## Introduction
 
-```{code-cell} python
-from pathlib import Path
-
-import numpy as np
-import matplotlib.pyplot as plt
-import pandas as pd
-import tappa as pt
-
-DATA = Path("../../data").resolve()
-ROSU = DATA / "rosu"
-DATA, ROSU
-```
-
-## Read data
-
-```{code-cell} python
-counties = pt.vect(str(DATA / "counties.gpkg"))
-city = pt.vect(str(DATA / "city.gpkg"))
-crime = pt.vect(str(DATA / "crime.gpkg"))
-rail = pt.vect(str(ROSU / "yolo-rail.gpkg"))
-parks = pt.vect(str(ROSU / "parks.gpkg"))
-elev = pt.rast(str(ROSU / "elevation.tif"))
-
-counties, city, crime, rail, parks, elev
-```
+This document shows some example *Python* code to do "overlays" and associated spatial data manipulation to accompany Chapter 11 in [O'Sullivan and Unwin (2010)](https://www.wiley.com/en-us/Geographic+Information+Analysis%2C+2nd+Edition-p-9780470288573). You have already seen many of these types of data manipulation in previous chapters. And we have done perhaps more advanced things using regression type models (including Random Forest). This chapter is very much a review of what you have already seen: basic spatial data operations with *Python*.
 
 ## Selection by attribute
 
-Select Yolo county by name.
+By now, you are well aware that in *Python*, polygons and their attributes can be represented by a `SpatVector`. Here we use a `SpatVector` of California counties.
+
+```{code-cell} python
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import spat
+
+DATA = "../../data/"
+counties = spat.vect(DATA + "counties.gpkg")
+```
+
+Selecting rows (geometries and their attributes) of a `SpatVector` is similar to selecting rows from a `DataFrame`. For example, to select Yolo county by its name:
 
 ```{code-cell} python
 yolo = counties[counties["NAME"] == "Yolo"]
-yolo
-```
-
-```{code-cell} python
-fig, ax = plt.subplots(figsize=(6, 6))
-pt.plot(counties, ax=ax, col="lightgray", border="gray", legend=False)
-pt.plot(yolo, ax=ax, col="none", border="red", linewidth=2, legend=False);
+ax = counties.plot(border="gray")
+yolo.polys(ax=ax, col="red", lwd=2);
 ```
 
 ## Intersection and buffer
 
-Use Teale Albers (same CRS string as in the R version).
+I want to get the railroads in the city of Davis by sub-setting the railroads in Yolo county. First read the data, and do an important sanity check: are the coordinate reference systems (crs) for the two datasets the same?
 
 ```{code-cell} python
-TA = ("+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +x_0=0 "
-      "+y_0=-4000000 +datum=WGS84 +units=m")
-
-counties_ta = pt.project(counties, TA)
-yolo_ta = pt.project(yolo, TA)
-city_ta = pt.project(city, TA)
-rail_ta = pt.project(rail, TA)
-parks_ta = pt.project(parks, TA)
-elev_ta = pt.project(elev, TA)
-
-pt.crs(yolo_ta)
-```
-
-Check which county (or counties) Davis intersects.
-
-```{code-cell} python
-davis_cent = pt.centroids(city_ta)
-i = np.where(pt.relate(davis_cent, counties_ta, "intersects"))[1]
-counties_ta["NAME"][i]
-```
-
-Intersect city and counties directly.
-
-```{code-cell} python
-city_counties = pt.intersect(city_ta, counties_ta)
-city_counties["area"] = pt.expanse(city_counties)
-pt.vect_as_df(city_counties)
-```
-
-Railroad segments inside the city, then a 500 m buffer around rail and clipped
-to city limits.
-
-```{code-cell} python
-davis_rail = pt.intersect(rail_ta, city_ta)
-
-buf = pt.buffer(rail_ta, width=500)
-buf = pt.aggregate(buf)
-rail_buf = pt.intersect(buf, city_ta)
-
-fig, ax = plt.subplots(figsize=(6, 6))
-pt.plot(city_ta, ax=ax, col="lightgray", border="gray", legend=False)
-pt.plot(rail_buf, ax=ax, col="lightblue", border="lightblue", legend=False)
-pt.plot(rail_ta, ax=ax, col="blue", linewidth=1.5, legend=False)
-pt.plot(davis_rail, ax=ax, col="red", linewidth=2.5, legend=False);
-```
-
-Percent of city area within 500 m of rail:
-
-```{code-cell} python
-100 * pt.expanse(rail_buf) / pt.expanse(city_ta)
-```
-
-## Proximity and Voronoi
-
-Which park is closest to rail, and which is furthest?
-
-```{code-cell} python
-d = pt.distance(parks_ta, rail_ta)
-dmin = np.asarray(d).min(axis=1)
-parks_ta["railDist"] = dmin
-
-i_far = int(np.argmax(dmin))
-i_near = int(np.argmin(dmin))
-pt.vect_as_df(parks_ta).iloc[[i_near, i_far], :]
+rail = spat.vect(DATA + "rosu/yolo-rail.gpkg")
+rail
 ```
 
 ```{code-cell} python
-fig, ax = plt.subplots(figsize=(6, 6))
-pt.plot(city_ta, ax=ax, col="lightgray", border="lightgray", legend=False)
-pt.plot(rail_ta, ax=ax, col="blue", linewidth=2, legend=False)
-pt.plot(parks_ta, ax=ax, col="darkgreen", border="darkgreen", legend=False)
-pt.plot(parks_ta[i_far], ax=ax, col="red", border="red", legend=False)
-pt.plot(parks_ta[i_near], ax=ax, col="orange", border="orange", legend=False);
+city = spat.vect(DATA + "city.gpkg")
+city
 ```
 
-Voronoi polygons from park centroids, clipped to the city.
-
 ```{code-cell} python
-centr = pt.centroids(parks_ta)
-voro = pt.voronoi(centr)
-voro_city = pt.intersect(voro, city_ta)
-
-fig, ax = plt.subplots(figsize=(7, 6))
-pt.plot(voro_city, ax=ax, border="red", col="none", legend=False)
-pt.plot(parks_ta, ax=ax, col="green", border="green", legend=False)
-pt.points(centr, ax=ax, col="black", s=8);
+spat.same_crs(yolo, rail), spat.same_crs(yolo, city)
 ```
 
-## Raster data: crop, mask, extract
-
-Extract elevation values for Yolo county.
+Ay, we are dealing with two different coordinate reference systems (projections)! Let's settle for yet another one: Teale Albers. This is a short name for the "Albers Equal Area projection with parameters suitable for California". This particular set of parameters was used by a California State organization called the Teale Data Center, hence the name.
 
 ```{code-cell} python
-vals = pt.extract(elev_ta, yolo_ta, ID=False)
-vals_arr = np.asarray(vals).ravel()
-vals_arr = vals_arr[np.isfinite(vals_arr)]
-
-fig, ax = plt.subplots(figsize=(6, 4))
-ax.hist(vals_arr, bins=30)
-ax.set_title("Elevation in Yolo county")
-ax.set_xlabel("Elevation")
-ax.set_ylabel("Frequency");
+TA = "+proj=aea +lat_1=34 +lat_2=40.5 +lat_0=0 +lon_0=-120 +x_0=0 +y_0=-4000000 +datum=WGS84 +units=m"
+countiesTA = counties.project(TA)
+yoloTA = yolo.project(TA)
+railTA = rail.project(TA)
+cityTA = city.project(TA)
 ```
 
-Crop to Yolo extent, then mask to Yolo boundary.
+Another check, let's see what county Davis is in, using two approaches. In the first one we get the centroid of Davis and do a point-in-polygon query.
 
 ```{code-cell} python
-yalt = pt.crop(elev_ta, yolo_ta)
-ymask = pt.mask(yalt, yolo_ta)
+davis = cityTA.centroids()
+i = davis.relate(countiesTA, "intersects").ravel()
+countiesTA["NAME"][i]
+```
 
-fig, ax = plt.subplots(figsize=(7, 5))
-pt.plot(ymask, ax=ax, legend=True)
-pt.plot(yolo_ta, ax=ax, col="none", border="black", legend=False);
+An alternative approach is to intersect the two polygon SpatVectors.
+
+```{code-cell} python
+i = cityTA.intersect(countiesTA)
+i["area"] = i.expanse()
+i.values()
+```
+
+```{code-cell} python
+ax = cityTA.plot(col="blue")
+yoloTA.polys(ax=ax, border="red", lwd=3);
+```
+
+Our data suggest that we have a little sliver of Davis inside of Solano county (the county to the south of Yolo) --- but that is probably not correct. At least it would seem likely that the boundaries may be the same in reality.
+
+Otherwise, everything looks OK. Now we can intersect rail and city, and make a buffer.
+
+```{code-cell} python
+davis_rail = railTA.intersect(cityTA)
+```
+
+Compute a 500 meter buffer around the railroads inside Davis:
+
+```{code-cell} python
+buf = railTA.buffer(500)
+buf = buf.aggregate()
+rail_buf = buf.intersect(cityTA)
+
+ax = cityTA.plot(col="lightgray", figsize=(9, 5))
+rail_buf.polys(ax=ax, col="lightblue", border="lightblue")
+xlim, ylim = ax.get_xlim(), ax.get_ylim()
+railTA.lines(ax=ax, col="black", lty="--", lwd=4)
+cityTA.lines(ax=ax, col="black")
+davis_rail.lines(ax=ax, col="red", lwd=4)
+ax.set(xlim=xlim, ylim=ylim);
+```
+
+What is the percentage of the area of the city of Davis that is within 500 m of a railroad?
+
+```{code-cell} python
+(100 * rail_buf.expanse() / cityTA.expanse()).round()
+```
+
+## Proximity
+
+Which park in Davis is furthest, and which is closest to the railroad? First get the parks data.
+
+```{code-cell} python
+parks = spat.vect(DATA + "rosu/parks.gpkg")
+parksTA = parks.project(TA)
+```
+
+Now plot the parks that are the furthest and the nearest from a railroad.
+
+```{code-cell} python
+d = parksTA.distance(railTA)
+dmin = d.min(axis=1)
+parksTA["railDist"] = dmin
+
+i = dmin.argmax()
+j = dmin.argmin()
+parksTA[[i, j]].values()
+```
+
+```{code-cell} python
+ax = cityTA.plot(col="lightgray", border="lightgray", figsize=(9, 5))
+xlim, ylim = ax.get_xlim(), ax.get_ylim()
+railTA.lines(ax=ax, col="blue", lwd=3)
+parksTA.polys(ax=ax, col="darkgreen")
+parksTA[[i]].polys(ax=ax, col="red", border="red", lwd=3)
+parksTA[[j]].polys(ax=ax, col="red", border="orange", lwd=3)
+ax.set(xlim=xlim, ylim=ylim);
+```
+
+Another way to approach this is to first create a raster with distance to the railroad values. Here we compute the average distance to any place inside the park. You could also compute the distance to the border or the centroids of the parks.
+
+```{code-cell} python
+# use cityTA to set the geographic extent, and an arbitrary resolution
+r = spat.rast(cityTA, nrows=50, ncols=100)
+
+# rasterize the railroad lines
+r = railTA.rasterize(r, 1)
+
+# compute distance
+d = r.distance()
+d.names = ["dist"]
+
+# extract distance values for polygons
+dp = d.extract(parksTA, fun="mean", exact=True)
+
+dp = pd.DataFrame({"park": parksTA["PARK"], "distance": dp["dist"]})
+dp.sort_values("distance").head()
+```
+
+```{code-cell} python
+ax = d.plot(figsize=(9, 5))
+xlim, ylim = ax.get_xlim(), ax.get_ylim()
+parksTA.lines(ax=ax, col="black")
+railTA.lines(ax=ax, col="red", lty="--")
+ax.set(xlim=xlim, ylim=ylim);
+```
+
+### Voronoi polygons
+
+Here I compute Voronoi (or Thiessen) polygons for the centroids of the Davis parks. Each polygon shows the area that is closest to (the centroid of) a particular park.
+
+```{code-cell} python
+centr = parksTA.centroids()
+v = centr.voronoi()
+ax = v.plot()
+centr.points(ax=ax, col="blue");
+```
+
+To keep the polygons within Davis.
+
+```{code-cell} python
+vc = v.intersect(cityTA)
+ax = vc.plot(border="red", figsize=(9, 5))
+parksTA.polys(ax=ax, col="green");
+```
+
+## Raster data
+
+Raster data can be read with `spat.rast`.
+
+```{code-cell} python
+alt = spat.rast(DATA + "rosu/elevation.tif")
+alt
+```
+
+### Query
+
+Now extract elevation data for Yolo county.
+
+```{code-cell} python
+v = alt.extract(yolo, id=False)
+v.plot.hist(bins=20, legend=False, color="lightgray", edgecolor="black",
+            title="Elevation in Yolo county", xlabel="Elevation (m)");
+```
+
+Another approach:
+
+```{code-cell} python
+# cut out a rectangle (extent) of Yolo
+yalt = alt.crop(yolo)
+# "mask" out the values outside Yolo
+ymask = yalt.mask(yolo)
+
+# summary of the raster cell values
+ymask.as_data_frame().describe()
+```
+
+```{code-cell} python
+ax = ymask.plot()
+yolo.lines(ax=ax, col="black");
 ```
 
 ## Exercise
 
-Travel by train in Yolo county and identify where to leave the rail line to
-reach "hilly" terrain quickly.
+We want to travel by train in Yolo county and we want to get as close as possible to a hilly area; whenever we get there we'll jump off the train. It turns out that the railroad tracks are not all connected; we will ignore that inconvenience.
 
-Use elevation and slope to define a hilliness score, then:
+Define "hilly" as some vague notion of a combination of high elevation and slope (in degrees). Use some of the methods you have seen above, as well as the method 'distance' to create a plot of distance from the railroad against hilliness. Make a map to illustrate the result, showing where you get off the train, where you go to, and what the elevation and slope profile would be if you follow the shortest (as the crow flies) path.
 
-1. Compute distance from rail to all candidate locations.
-2. Plot distance versus hilliness.
-3. Map a plausible get-off point on rail and a target hilly location.
-4. Plot an elevation and slope profile along the straight-line path.
-
-Bonus: build a least-cost path (e.g. slope-based travel cost) instead of a
-straight-line route.
+Bonus: use the `cost_dist` method to find the least-cost path between these two points (assign a cost to slope, perhaps using Tobler's hiking function).
