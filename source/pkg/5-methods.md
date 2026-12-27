@@ -13,8 +13,8 @@ kernelspec:
 
 Several "high level" methods have been implemented for `SpatRaster` objects. "High level"
 refers to methods that you would normally find in a GIS program that supports raster data.
-Here we briefly discuss some of these. See the
-[documentation](https://rspatial.github.io/spat/) for more detailed descriptions.
+Here we briefly discuss some of these. Use `help` for more detailed descriptions; for
+example `help(spat.SpatRaster.crop)`.
 
 The high-level methods have some arguments in common. The first arguments are specific to
 the method (either additional `SpatRaster` objects or other arguments). These are followed

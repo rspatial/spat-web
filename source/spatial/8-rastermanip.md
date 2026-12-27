@@ -17,9 +17,8 @@ In this chapter general aspects of the design of the *spat* package are
 discussed, notably the structure of the main classes, and what they represent.
 The use of the package is illustrated in subsequent sections. *spat* has a large
 number of methods; not all of them are discussed here, and those that are
-discussed are mentioned only briefly. See the
-[documentation](https://rspatial.github.io/spat/) of the package for more
-information on individual methods.
+discussed are mentioned only briefly. Use `help` for more information on
+individual methods; for example `help(spat.SpatRaster.crop)`.
 
 ## Creating SpatRaster objects
 

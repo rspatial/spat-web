@@ -135,7 +135,7 @@ xy = spt.crds() / 1000
 y = p[["pan"]].to_numpy()
 x = p[["ALT"]].to_numpy()
 
-bw = Sel_BW(xy, y, x).search()
+bw = Sel_BW(xy, y, x, n_jobs=1).search()
 bw
 ```
 

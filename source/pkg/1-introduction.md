@@ -42,9 +42,9 @@ In the next section, some general aspects of the design of the `spat` package ar
 discussed, notably the structure of the main classes, and what they represent. The use
 of the package is illustrated in subsequent sections. `spat` has a large number of
 methods; not all of them are discussed here, and those that are discussed are mentioned
-only briefly. See the [documentation](https://rspatial.github.io/spat/) of the package
-for more information on individual methods, and
-[From R terra to spat](https://rspatial.github.io/spat/r-to-python.html) if you know the
+only briefly. Use `help` for more information on individual methods; for example
+`help(spat.SpatRaster.crop)`. See
+[From R terra to spat](https://github.com/rspatial/spat/blob/main/docs/r-to-python.md) if you know the
 *R* package `terra`.
 
 There are a few rules that apply to everything in the package.

@@ -4,7 +4,7 @@ Spatial Data Science with Python and "spat"
 These resources teach spatial data analysis and modeling with *Python*. *Python*
 is a widely used programming language with a rich scientific stack
 (*NumPy*, *pandas*, *matplotlib*, ...). The
-`spat <https://rspatial.github.io/spat/>`__ package brings the methods of the *R*
+`spat <https://github.com/rspatial/spat>`__ package brings the methods of the *R*
 package *terra* to Python and is used throughout these tutorials.
 
 If you are new to *Python*, we recommend you first work through the

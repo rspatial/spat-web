@@ -32,7 +32,7 @@ The development version is available from
 [installation instructions](https://github.com/rspatial/spat#readme). That is
 also a good place to report what you believe to be bugs (errors in the software)
 or to request new features. If you know *terra*, have a look at
-[From R terra to spat](https://rspatial.github.io/spat/r-to-python.html); it
+[From R terra to spat](https://github.com/rspatial/spat/blob/main/docs/r-to-python.md); it
 describes what is different, and what the *terra* functions are called in
 *spat*. You can ask questions on how to use *spat* on
 [stackoverflow](https://stackoverflow.com/search?tab=newest&q=spat).
